@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Koe — AI音声入力プロトタイプ</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1d1d1f; --sub:#6e6e73; --line:#e3e3e0; --accent:#2f6fed; --rec:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1f1f1f; --ink:#f2f2f2; --sub:#9a9a9a; --line:#333; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:640px; margin:0 auto; padding:16px 16px 120px; }
+  h1 { font-size:20px; margin:8px 0 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+  label { font-size:12px; color:var(--sub); display:block; margin-bottom:6px; }
+  textarea, input, select { width:100%; font:inherit; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  textarea { min-height:90px; resize:vertical; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > * { flex:1; }
+  .modes { display:flex; flex-wrap:wrap; gap:6px; }
+  .modes button { flex:none; padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--ink); font:inherit; font-size:14px; }
+  .modes button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn { padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:transparent; color:var(--ink); font:inherit; }
+  .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  #out { white-space:pre-wrap; min-height:60px; line-height:1.7; }
+  #raw { color:var(--sub); white-space:pre-wrap; min-height:24px; }
+  .status { font-size:12px; color:var(--sub); margin-top:6px; min-height:16px; }
+  .mic-wrap { position:fixed; left:0; right:0; bottom:0; padding:14px 0 calc(14px + env(safe-area-inset-bottom)); display:flex; justify-content:center; background:linear-gradient(transparent, var(--bg) 40%); }
+  #mic { width:76px; height:76px; border-radius:50%; border:none; background:var(--accent); color:#fff; font-size:30px; box-shadow:0 6px 20px rgba(0,0,0,.2); }
+  #mic.rec { background:var(--rec); animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { transform:scale(1.07); } }
+  details summary { cursor:pointer; color:var(--sub); font-size:14px; }
+  .hist-item { border-top:1px solid var(--line); padding:8px 0; font-size:14px; white-space:pre-wrap; }
+  .hist-item small { color:var(--sub); display:block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎙️ Koe <span style="font-size:13px;color:var(--sub)">AI音声入力プロトタイプ</span></h1>
+
+  <div class="card">
+    <label>モード</label>
+    <div class="modes" id="modes"></div>
+  </div>
+
+  <div class="card">
+    <label>話した内容（音声認識そのまま）</label>
+    <div id="raw" contenteditable="true"></div>
+    <div class="status" id="recStatus"></div>
+  </div>
+
+  <div class="card">
+    <label>AIが整えた文章</label>
+    <div id="out"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn primary" id="copy">コピー</button>
+      <button class="btn" id="redo">もう一度整える</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="editCmd" placeholder="声 or 文字で修正指示（例：もっと丁寧に）">
+      <button class="btn" id="editMic" style="flex:none">🎤</button>
+      <button class="btn" id="editBtn" style="flex:none">修正</button>
+    </div>
+    <div class="status" id="aiStatus"></div>
+  </div>
+
+  <details class="card">
+    <summary>設定（APIキー・モデル・辞書）</summary>
+    <div style="margin-top:10px">
+      <label>Anthropic APIキー（この端末のブラウザにだけ保存）</label>
+      <input id="key" type="password" placeholder="sk-ant-...">
+      <label style="margin-top:10px">モデル</label>
+      <select id="model">
+        <option value="claude-opus-5-5">Claude Opus 5.5（高品質）</option>
+        <option value="claude-sonnet-5-5">Claude Sonnet 5.5（バランス）</option>
+        <option value="claude-haiku-5-5">Claude Haiku 5.5（最速・最安）</option>
+      </select>
+      <label style="margin-top:10px">話す言語</label>
+      <select id="lang">
+        <option value="ja-JP">日本語</option><option value="en-US">English</option>
+        <option value="zh-CN">中文</option><option value="ko-KR">한국어</option>
+        <option value="es-ES">Español</option><option value="fr-FR">Français</option>
+      </select>
+      <label style="margin-top:10px">マイ辞書（人名・専門用語。1行1語）</label>
+      <textarea id="dict" placeholder="例：平岡&#10;Typeless&#10;Claude"></textarea>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>履歴</summary>
+    <div id="hist"></div>
+  </details>
+</main>
+
+<div class="mic-wrap"><button id="mic" aria-label="録音">🎤</button></div>
+
+<script type="module">
+import Anthropic from "https://esm.sh/@anthropic-ai/sdk";
+
+const MODES = {
+  clean:   { label: "整文", prompt: "話し言葉を自然な書き言葉に整えてください。「えー」「あの」などのフィラー、言い直し、重複を取り除き、句読点と改行を適切に入れてください。内容は足さず、意味は変えないでください。話者が途中で言い直した場合は最後の意図を採用してください。" },
+  summary: { label: "要約", prompt: "話した内容の要点を短く要約してください。最初に1行の結論、その後に必要なら補足を2〜3行で。" },
+  bullets: { label: "箇条書き", prompt: "話した内容を整理して箇条書きにしてください。手順があれば番号付きリストにしてください。" },
+  email:   { label: "メール", prompt: "話した内容をもとに、ビジネスメールの本文を作ってください。宛名と署名は入れず、丁寧で簡潔な文面にしてください。" },
+  chat:    { label: "チャット", prompt: "話した内容を、LINEやSlackで送るカジュアルで短いメッセージに整えてください。" },
+  write:   { label: "代筆", prompt: "話した内容は『こういう文章を書いて』という依頼です。依頼どおりの文章を作成してください。" },
+  en:      { label: "英訳", prompt: "話した内容を整えた上で、自然な英語に翻訳してください。英文のみを出力してください。" },
+};
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem("koe:" + k)) ?? d; } catch { return d; } },
+  set: (k, v) => localStorage.setItem("koe:" + k, JSON.stringify(v)),
+};
+
+let mode = store.get("mode", "clean");
+$("key").value = store.get("key", "");
+$("model").value = store.get("model", "claude-opus-5-5");
+$("dict").value = store.get("dict", "");
+$("lang").value = store.get("lang", "ja-JP");
+$("lang").onchange = () => store.set("lang", $("lang").value);
+$("key").onchange = () => store.set("key", $("key").value.trim());
+$("model").onchange = () => store.set("model", $("model").value);
+$("dict").onchange = () => store.set("dict", $("dict").value);
+
+function renderModes() {
+  $("modes").innerHTML = "";
+  for (const [id, m] of Object.entries(MODES)) {
+    const b = document.createElement("button");
+    b.textContent = m.label;
+    b.className = id === mode ? "on" : "";
+    b.onclick = () => { mode = id; store.set("mode", id); renderModes(); };
+    $("modes").appendChild(b);
+  }
+}
+renderModes();
+
+// ---------- 音声認識（ブラウザ内蔵の Web Speech API） ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, recording = false, finalText = "";
+
+if (!SR) {
+  $("recStatus").textContent = "このブラウザは音声認識に非対応です。上の欄に文字を貼り付けて「もう一度整える」で試せます（Chrome / Safari 推奨）。";
+}
+
+function startRec() {
+  rec = new SR();
+  rec.lang = $("lang").value;
+  rec.continuous = true;
+  rec.interimResults = true;
+  finalText = "";
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finalText += t; else interim += t;
+    }
+    $("raw").textContent = finalText + interim;
+  };
+  rec.onerror = (e) => { $("recStatus").textContent = "音声認識エラー: " + e.error; };
+  rec.onend = () => {
+    // iOS などは無音で勝手に止まるので、録音中なら再開する
+    if (recording) { try { rec.start(); } catch {} return; }
+  };
+  rec.start();
+  recording = true;
+  $("mic").classList.add("rec");
+  $("mic").textContent = "■";
+  $("recStatus").textContent = "聞き取り中… もう一度押すと止めてAIが整えます";
+}
+
+function stopRec() {
+  recording = false;
+  rec?.stop();
+  $("mic").classList.remove("rec");
+  $("mic").textContent = "🎤";
+  $("recStatus").textContent = "";
+  setTimeout(() => polish(), 400); // 最後の確定結果を待つ
+}
+
+$("mic").onclick = () => {
+  if (!SR) return;
+  recording ? stopRec() : startRec();
+};
+
+// ---------- Claude で整える ----------
+function client() {
+  const apiKey = store.get("key", "");
+  if (!apiKey) { $("aiStatus").textContent = "設定でAPIキーを入れてください"; return null; }
+  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+}
+
+function systemPrompt() {
+  const dict = $("dict").value.split("\n").map(s => s.trim()).filter(Boolean);
+  return [
+    "あなたは音声入力アシスタントです。ユーザーの発話の音声認識結果（誤認識を含むことがある）を受け取り、指示どおりに文章化します。",
+    "音声認識の明らかな誤変換は文脈から正しい語に直してください。",
+    dict.length ? "次の固有名詞・用語は、近い読みの語が出てきたらこの表記に直してください: " + dict.join("、") : "",
+    "出力言語は、英訳モード以外は話者が話した言語に合わせてください。複数言語が混ざっていても自然に扱ってください。",
+    "出力は完成した文章だけにしてください。前置き・説明・引用符は付けないでください。",
+  ].filter(Boolean).join("\n");
+}
+
+async function run(userContent) {
+  const c = client(); if (!c) return;
+  const model = $("model").value;
+  $("out").textContent = "";
+  $("aiStatus").textContent = "AIが整えています…";
+  const params = {
+    model,
+    max_tokens: 4000,
+    output_config: { effort: "low" },
+    system: systemPrompt(),
+    messages: [{ role: "user", content: userContent }],
+  };
+  try {
+    let stream;
+    if (model === "claude-haiku-5-5") {
+      stream = c.messages.stream(params);
+    } else {
+      // 安全フィルタで断られた場合に自動で別モデルへ切り替える（サーバ側フォールバック）
+      stream = c.beta.messages.stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
+    }
+    stream.on("text", (t) => { $("out").textContent += t; });
+    const msg = await stream.finalMessage();
+    if (msg.stop_reason === "refusal") { $("aiStatus").textContent = "AIがこの内容の処理を断りました"; return; }
+    $("aiStatus").textContent = `完了（${model}・入力${msg.usage.input_tokens}/出力${msg.usage.output_tokens}トークン）`;
+    saveHistory($("raw").textContent, $("out").textContent);
+  } catch (e) {
+    $("aiStatus").textContent = "エラー: " + (e?.message || e);
+  }
+}
+
+function polish() {
+  const raw = $("raw").textContent.trim();
+  if (!raw) { $("aiStatus").textContent = "話した内容が空です"; return; }
+  run(`【指示】${MODES[mode].prompt}\n\n【音声認識結果】\n${raw}`);
+}
+
+$("redo").onclick = polish;
+$("editBtn").onclick = () => {
+  const cmd = $("editCmd").value.trim(), cur = $("out").textContent.trim();
+  if (!cmd || !cur) return;
+  run(`次の文章を、指示に従って書き直してください。\n\n【指示】${cmd}\n\n【文章】\n${cur}`);
+  $("editCmd").value = "";
+};
+// 声で修正指示（Speak to edit）
+$("editMic").onclick = () => {
+  if (!SR) return;
+  const r = new SR();
+  r.lang = $("lang").value; r.interimResults = true;
+  $("editMic").textContent = "■";
+  r.onresult = (e) => { $("editCmd").value = [...e.results].map(x => x[0].transcript).join(""); };
+  r.onend = () => { $("editMic").textContent = "🎤"; if ($("editCmd").value.trim()) $("editBtn").click(); };
+  r.start();
+};
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText($("out").textContent);
+  $("aiStatus").textContent = "コピーしました";
+};
+
+// ---------- 履歴（この端末のみ） ----------
+function saveHistory(raw, out) {
+  const h = store.get("hist", []);
+  h.unshift({ t: Date.now(), mode, raw, out });
+  store.set("hist", h.slice(0, 50));
+  renderHist();
+}
+function renderHist() {
+  $("hist").innerHTML = "";
+  for (const item of store.get("hist", [])) {
+    const d = document.createElement("div");
+    d.className = "hist-item";
+    const small = document.createElement("small");
+    small.textContent = new Date(item.t).toLocaleString("ja-JP") + " · " + (MODES[item.mode]?.label || "");
+    d.appendChild(small);
+    d.appendChild(document.createTextNode(item.out));
+    d.onclick = () => { $("out").textContent = item.out; $("raw").textContent = item.raw; };
+    $("hist").appendChild(d);
+  }
+}
+renderHist();
+</script>
+</body>
+</html>
