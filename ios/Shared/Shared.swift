@@ -96,7 +96,7 @@ enum Store {
         set { d.set(newValue.rawValue, forKey: mode) }
     }
 
-    static var modelID: String { d.string(forKey: model) ?? "claude-opus-5-5" }
+    static var modelID: String { d.string(forKey: model) ?? "claude-haiku-5-5" }
     static var localeID: String { d.string(forKey: locale) ?? "ja-JP" }
 
     static var appIsWarm: Bool {
