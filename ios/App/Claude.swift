@@ -30,7 +30,21 @@ enum Claude {
         try await send("次の文章を、話者の指示に従って書き直してください。\n\n【指示（音声認識結果）】\(instruction)\n\n【文章】\n\(text)")
     }
 
-    private static func send(_ userText: String) async throws -> String {
+    /// "Ask anything": answer a spoken question, optionally about the selected / nearby text.
+    static func ask(question: String, context: String) async throws -> String {
+        var prompt = "【質問（音声認識結果）】\(question)"
+        if !context.isEmpty { prompt += "\n\n【入力欄で選択中または直前の文章】\n\(context)" }
+        let system = """
+        あなたは音声入力キーボードに組み込まれたAIアシスタントです。ユーザーが話した質問（音声認識結果、誤認識を含むことがある）に答えます。
+        文章が添えられていて質問がその文章についてのもの（要約して、短くして、返信を考えて など）なら、その文章を対象にしてください。
+        最新の情報が必要なときだけweb検索を使ってください。
+        回答はスマホのキーボード上に表示され、そのまま入力欄に挿入されることもあるので、前置きなしで簡潔に、質問と同じ言語で答えてください。
+        """
+        let tools: [[String: Any]] = [["type": "web_search_20260318", "name": "web_search", "max_uses": 3]]
+        return try await send(prompt, system: system, tools: tools)
+    }
+
+    private static func send(_ userText: String, system: String? = nil, tools: [[String: Any]]? = nil) async throws -> String {
         guard let key = Store.d.string(forKey: Store.apiKey), !key.isEmpty else {
             throw APIError(message: "Koeアプリの設定でAPIキーを入れてください")
         }
@@ -39,9 +53,10 @@ enum Claude {
             "model": model,
             "max_tokens": 4000,
             "output_config": ["effort": "low"],
-            "system": systemPrompt(),
-            "messages": [["role": "user", "content": userText]],
+            "system": system ?? systemPrompt(),
         ]
+        if let tools { body["tools"] = tools }
+        var messages: [[String: Any]] = [["role": "user", "content": userText]]
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 60
@@ -53,18 +68,24 @@ enum Claude {
             req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
             body["fallbacks"] = "default"
         }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-            let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
-            throw APIError(message: "AIエラー: \(msg)")
+        var blocks: [[String: Any]] = []
+        // Server tools (web search) can pause a long turn; resend to let it continue.
+        for _ in 0..<3 {
+            body["messages"] = messages
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+                let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
+                throw APIError(message: "AIエラー: \(msg)")
+            }
+            let stop = json["stop_reason"] as? String
+            if stop == "refusal" { throw APIError(message: "AIがこの内容の処理を断りました") }
+            let content = json["content"] as? [[String: Any]] ?? []
+            blocks += content
+            guard stop == "pause_turn" else { break }
+            messages.append(["role": "assistant", "content": content])
         }
-        if json["stop_reason"] as? String == "refusal" {
-            throw APIError(message: "AIがこの内容の処理を断りました")
-        }
-        let blocks = json["content"] as? [[String: Any]] ?? []
         let text = blocks.filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }.joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)

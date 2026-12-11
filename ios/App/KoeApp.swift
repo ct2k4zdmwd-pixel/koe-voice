@@ -82,7 +82,7 @@ struct ContentView: View {
                     if history.isEmpty { Text("まだありません").foregroundStyle(.secondary) }
                     ForEach(history.prefix(30)) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.date.formatted(date: .abbreviated, time: .shortened) + " · " + (Mode(rawValue: item.mode)?.label ?? "修正"))
+                            Text(item.date.formatted(date: .abbreviated, time: .shortened) + " · " + (Mode(rawValue: item.mode)?.label ?? (item.mode == "ask" ? "質問" : "修正")))
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(item.text).textSelection(.enabled)
                         }

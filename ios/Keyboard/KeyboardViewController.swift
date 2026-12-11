@@ -7,13 +7,19 @@ final class KeyboardViewController: UIInputViewController {
 
     private var state: State = .idle { didSet { render() } }
     private var sessionID = ""
-    private var isEdit = false
+    private var kind = "0"   // 0 dictation, 1 speak-to-edit, 2 ask
+    private var isEdit: Bool { kind == "1" }
+    private var answer = ""
     private var poller: Timer?
 
     private let statusLabel = UILabel()
     private let micButton = UIButton(type: .system)
     private let editButton = UIButton(type: .system)
     private let cancelButton = UIButton(type: .system)
+    private let askButton = UIButton(type: .system)
+    private let answerView = UITextView()
+    private let answerPanel = UIStackView()
+    private var micRow: UIStackView!
     private var modeButtons: [Mode: UIButton] = [:]
     private var globeButton: UIButton!
 
@@ -66,13 +72,43 @@ final class KeyboardViewController: UIInputViewController {
 
         editButton.setTitle("✏️ 声で修正", for: .normal)
         editButton.titleLabel?.font = .systemFont(ofSize: 14)
-        editButton.addAction(UIAction { [weak self] _ in self?.begin(edit: true) }, for: .touchUpInside)
+        editButton.addAction(UIAction { [weak self] _ in self?.begin(kind: "1") }, for: .touchUpInside)
+
+        askButton.setTitle("💬 質問", for: .normal)
+        askButton.titleLabel?.font = .systemFont(ofSize: 14)
+        askButton.addAction(UIAction { [weak self] _ in self?.begin(kind: "2") }, for: .touchUpInside)
+
+        // answer panel for Ask
+        answerView.isEditable = false
+        answerView.font = .systemFont(ofSize: 15)
+        answerView.backgroundColor = .secondarySystemBackground
+        answerView.layer.cornerRadius = 8
+        let insertBtn = key("入力する")
+        insertBtn.backgroundColor = .systemBlue
+        insertBtn.setTitleColor(.white, for: .normal)
+        insertBtn.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.textDocumentProxy.insertText(self.answer)
+            Store.d.set(self.answer, forKey: Store.lastResult)
+            self.closeAnswer()
+        }, for: .touchUpInside)
+        let closeBtn = key("閉じる")
+        closeBtn.addAction(UIAction { [weak self] _ in self?.closeAnswer() }, for: .touchUpInside)
+        let answerButtons = UIStackView(arrangedSubviews: [closeBtn, insertBtn])
+        answerButtons.spacing = 8
+        answerButtons.distribution = .fillEqually
+        answerButtons.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        answerPanel.axis = .vertical
+        answerPanel.spacing = 6
+        answerPanel.addArrangedSubview(answerView)
+        answerPanel.addArrangedSubview(answerButtons)
+        answerPanel.isHidden = true
 
         cancelButton.setTitle("やめる", for: .normal)
         cancelButton.titleLabel?.font = .systemFont(ofSize: 14)
         cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
 
-        let micRow = UIStackView(arrangedSubviews: [editButton, micButton, cancelButton])
+        micRow = UIStackView(arrangedSubviews: [editButton, micButton, askButton, cancelButton])
         micRow.axis = .horizontal
         micRow.alignment = .center
         micRow.distribution = .equalCentering
@@ -95,7 +131,7 @@ final class KeyboardViewController: UIInputViewController {
             b.widthAnchor.constraint(equalToConstant: 64).isActive = true
         }
 
-        let main = UIStackView(arrangedSubviews: [modeScroll, statusLabel, micRow, bottom])
+        let main = UIStackView(arrangedSubviews: [modeScroll, statusLabel, micRow, answerPanel, bottom])
         main.axis = .vertical
         main.spacing = 8
         main.translatesAutoresizingMaskIntoConstraints = false
@@ -134,13 +170,14 @@ final class KeyboardViewController: UIInputViewController {
 
     private func micTapped() {
         switch state {
-        case .idle: begin(edit: false)
+        case .idle: begin(kind: "0")
         case .recording: send("stop|\(sessionID)"); state = .processing
         case .processing: break
         }
     }
 
-    private func begin(edit: Bool) {
+    private func begin(kind: String) {
+        let edit = kind == "1"
         guard hasFullAccess else {
             statusLabel.text = "設定 → 一般 → キーボード → Koe で「フルアクセスを許可」をオンにしてください"
             return
@@ -150,16 +187,21 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         sessionID = UUID().uuidString
-        isEdit = edit
+        self.kind = kind
+        if kind == "2" {
+            let proxy = textDocumentProxy
+            let context = (proxy.selectedText?.isEmpty == false ? proxy.selectedText : proxy.documentContextBeforeInput) ?? ""
+            Store.d.set(String(context.suffix(1500)), forKey: Store.askContext)
+        }
         let mode = Store.currentMode
         if Store.appIsWarm {
-            send("start|\(sessionID)|\(mode.rawValue)|\(edit ? 1 : 0)")
+            send("start|\(sessionID)|\(mode.rawValue)|\(kind)")
         } else {
             var c = URLComponents(string: "koe://record")!
             c.queryItems = [
                 .init(name: "id", value: sessionID),
                 .init(name: "mode", value: mode.rawValue),
-                .init(name: "edit", value: edit ? "1" : "0"),
+                .init(name: "edit", value: kind),
             ]
             openURL(c.url!)
         }
@@ -195,6 +237,12 @@ final class KeyboardViewController: UIInputViewController {
         case "done":
             poller?.invalidate()
             let text = Store.d.string(forKey: Store.result) ?? ""
+            Store.d.set("idle", forKey: Store.status)
+            if kind == "2" {
+                state = .idle
+                showAnswer(text)
+                return
+            }
             if isEdit { removeLastInserted() }
             textDocumentProxy.insertText(text)
             Store.d.set(text, forKey: Store.lastResult)
@@ -208,6 +256,22 @@ final class KeyboardViewController: UIInputViewController {
             Store.d.set("idle", forKey: Store.status)
         default: break
         }
+    }
+
+    private func showAnswer(_ text: String) {
+        answer = text
+        answerView.text = text
+        answerPanel.isHidden = false
+        micRow.isHidden = true
+        statusLabel.isHidden = true
+    }
+
+    private func closeAnswer() {
+        answerPanel.isHidden = true
+        micRow.isHidden = false
+        statusLabel.isHidden = false
+        statusLabel.text = ""
+        render()
     }
 
     /// Speak-to-edit replaces the text Koe inserted last, if it is still right before the cursor.
@@ -251,6 +315,7 @@ final class KeyboardViewController: UIInputViewController {
             micButton.isEnabled = true
             cancelButton.isHidden = true
             editButton.isHidden = false
+            askButton.isHidden = false
             if statusLabel.text?.isEmpty ?? true { statusLabel.text = "🎤を押して話す（\(current.label)）" }
         case .recording:
             micButton.setTitle("完了", for: .normal)
@@ -259,14 +324,16 @@ final class KeyboardViewController: UIInputViewController {
             micButton.isEnabled = true
             cancelButton.isHidden = false
             editButton.isHidden = true
-            statusLabel.text = isEdit ? "修正したい内容を話してください" : "聞き取り中… 話し終わったら「完了」"
+            askButton.isHidden = true
+            statusLabel.text = kind == "1" ? "修正したい内容を話してください" : kind == "2" ? "AIへの質問を話してください" : "聞き取り中… 話し終わったら「完了」"
         case .processing:
             micButton.setTitle("…", for: .normal)
             micButton.backgroundColor = .systemGray
             micButton.isEnabled = false
             cancelButton.isHidden = false
             editButton.isHidden = true
-            statusLabel.text = "AIが整えています…"
+            askButton.isHidden = true
+            statusLabel.text = kind == "2" ? "AIが考えています…" : "AIが整えています…"
         }
         if state == .idle { micButton.titleLabel?.font = .systemFont(ofSize: 30) }
     }

@@ -21,7 +21,7 @@ final class Dictation: ObservableObject {
 
     private var sessionID = ""
     private var mode: Mode = .clean
-    private var isEdit = false
+    private var kind = "0"   // 0 dictation, 1 speak-to-edit, 2 ask
     private var lastCommand = ""
     private var lastActivity = Date()
     private var timer: Timer?
@@ -96,8 +96,7 @@ final class Dictation: ObservableObject {
         switch parts[0] {
         case "start":
             let mode = parts.count > 2 ? (Mode(rawValue: parts[2]) ?? .clean) : .clean
-            let edit = parts.count > 3 && parts[3] == "1"
-            start(session: parts[1], mode: mode, edit: edit)
+            start(session: parts[1], mode: mode, kind: parts.count > 3 ? parts[3] : "0")
         case "stop" where parts[1] == sessionID:
             stopRecording()
         case "cancel" where parts[1] == sessionID:
@@ -114,16 +113,16 @@ final class Dictation: ObservableObject {
         requestPermissions { ok in
             guard ok else { self.setError("マイクと音声認識を許可してください（設定アプリ → Koe）"); return }
             self.warmUp()
-            self.start(session: id, mode: Mode(rawValue: q("mode") ?? "") ?? .clean, edit: q("edit") == "1")
+            self.start(session: id, mode: Mode(rawValue: q("mode") ?? "") ?? .clean, kind: q("edit") ?? "0")
         }
     }
 
-    private func start(session: String, mode: Mode, edit: Bool) {
+    private func start(session: String, mode: Mode, kind: String) {
         if recording { cancel() }
         warmUp()
         sessionID = session
         self.mode = mode
-        isEdit = edit
+        self.kind = kind
         transcript = ""
         finalReceived = false
         lastActivity = Date()
@@ -169,7 +168,7 @@ final class Dictation: ObservableObject {
         request?.endAudio()
         Store.d.set("processing", forKey: Store.status)
         DispatchQueue.main.async { self.status = "AIが整えています…" }
-        let session = sessionID, mode = self.mode, edit = isEdit
+        let session = sessionID, mode = self.mode, kind = self.kind
 
         Task {
             // wait briefly for the recognizer's final result
@@ -180,16 +179,18 @@ final class Dictation: ObservableObject {
             guard !raw.isEmpty else { self.setError("声が聞き取れませんでした"); return }
             do {
                 let text: String
-                if edit {
+                if kind == "1" {
                     let last = Store.d.string(forKey: Store.lastResult) ?? ""
                     text = try await Claude.edit(text: last, instruction: raw)
+                } else if kind == "2" {
+                    text = try await Claude.ask(question: raw, context: Store.d.string(forKey: Store.askContext) ?? "")
                 } else {
                     text = try await Claude.polish(raw: raw, mode: mode)
                 }
                 guard session == self.sessionID else { return }
                 Store.d.set(text, forKey: Store.result)
                 Store.d.set("done", forKey: Store.status)
-                History.add(HistoryItem(mode: edit ? "edit" : mode.rawValue, raw: raw, text: text))
+                History.add(HistoryItem(mode: kind == "1" ? "edit" : kind == "2" ? "ask" : mode.rawValue, raw: raw, text: text))
                 self.lastActivity = Date()
                 DispatchQueue.main.async { self.status = "完了" }
             } catch {

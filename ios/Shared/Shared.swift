@@ -86,6 +86,7 @@ enum Store {
     static let result = "result"            // final text
     static let errorMessage = "error"
     static let lastResult = "lastResult"    // last text inserted, used by speak-to-edit
+    static let askContext = "askContext"    // selected or nearby text sent with an Ask question
     // commands written by the keyboard
     static let command = "command"          // "start|<id>|<mode>|<edit>" or "stop|<id>"
 
