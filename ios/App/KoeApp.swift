@@ -1,0 +1,97 @@
+import SwiftUI
+
+@main
+struct KoeApp: App {
+    @StateObject private var dictation = Dictation.shared
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(dictation)
+                .onOpenURL { dictation.open(url: $0) }
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var dictation: Dictation
+    @State private var apiKey = Store.d.string(forKey: Store.apiKey) ?? ""
+    @State private var model = Store.modelID
+    @State private var locale = Store.localeID
+    @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
+    @State private var history: [HistoryItem] = History.load()
+
+    private let models = [
+        ("claude-opus-5-5", "Opus 5.5（高品質）"),
+        ("claude-sonnet-5-5", "Sonnet 5.5（バランス）"),
+        ("claude-haiku-5-5", "Haiku 5.5（最速・最安）"),
+    ]
+    private let locales = [
+        ("ja-JP", "日本語"), ("en-US", "English"), ("zh-CN", "中文"),
+        ("ko-KR", "한국어"), ("es-ES", "Español"), ("fr-FR", "Français"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if dictation.recording || dictation.status == "AIが整えています…" {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("🎙️ \(dictation.status)").font(.headline)
+                            Text("左上の「◀︎」で元のアプリに戻って、そのまま話してください。終わったらキーボードの「完了」を押します。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section("はじめに") {
+                    Text("1. 下にAPIキーを入れる\n2. 設定アプリ → 一般 → キーボード → キーボード → 新しいキーボードを追加 → Koe\n3. 追加したKoeをタップして「フルアクセスを許可」をオン\n4. 入力欄で🌐を長押ししてKoeに切り替え、🎤を押す")
+                        .font(.subheadline)
+                    Button("マイクと音声認識を許可する") { dictation.requestPermissions { _ in } }
+                }
+
+                Section("AI") {
+                    SecureField("Anthropic APIキー（sk-ant-…）", text: $apiKey)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: apiKey) { _, v in Store.d.set(v.trimmingCharacters(in: .whitespaces), forKey: Store.apiKey) }
+                    Picker("モデル", selection: $model) {
+                        ForEach(models, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    .onChange(of: model) { _, v in Store.d.set(v, forKey: Store.model) }
+                }
+
+                Section("音声") {
+                    Picker("話す言語", selection: $locale) {
+                        ForEach(locales, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    .onChange(of: locale) { _, v in Store.d.set(v, forKey: Store.locale) }
+                    Toggle("マイクを待機中にする", isOn: Binding(
+                        get: { dictation.warm },
+                        set: { $0 ? dictation.requestPermissions { ok in if ok { dictation.warmUp() } } : dictation.coolDown() }
+                    ))
+                    Text("待機中は、キーボードからアプリを切り替えずに録音できます。最後に使ってから5分で自動的にオフになります。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+
+                Section("マイ辞書（1行に1語）") {
+                    TextEditor(text: $dictionary).frame(minHeight: 90)
+                        .onChange(of: dictionary) { _, v in Store.d.set(v, forKey: Store.dictionary) }
+                }
+
+                Section("履歴") {
+                    if history.isEmpty { Text("まだありません").foregroundStyle(.secondary) }
+                    ForEach(history.prefix(30)) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.date.formatted(date: .abbreviated, time: .shortened) + " · " + (Mode(rawValue: item.mode)?.label ?? "修正"))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(item.text).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Koe")
+            .onAppear { history = History.load() }
+            .onReceive(dictation.$status) { _ in history = History.load() }
+        }
+    }
+}
