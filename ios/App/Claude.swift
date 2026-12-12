@@ -26,6 +26,28 @@ enum Claude {
         try await send("【指示】\(mode.instruction)\n\n【音声認識結果】\n\(raw)")
     }
 
+    /// Meeting notes from a long transcript.
+    static func meetingNotes(transcript: String) async throws -> String {
+        try await send("""
+        次は会議・打ち合わせの文字起こしです（音声認識なので誤認識や話者の区別がないことがあります）。
+        読みやすい会議メモにしてください。構成：
+        ■ 要点（3行以内）
+        ■ 決まったこと
+        ■ やること（担当・期限が分かれば併記）
+        ■ 話し合った内容（話題ごとに短く）
+        ■ 未決事項・次回確認
+        分からない項目は「なし」と書いてください。
+
+        【文字起こし】
+        \(transcript)
+        """, maxTokens: 8000)
+    }
+
+    /// Applies a mode to an already-transcribed text (file transcription).
+    static func apply(mode: Mode, to text: String) async throws -> String {
+        try await send("【指示】\(mode.instruction)\n\n【音声認識結果】\n\(text)", maxTokens: 8000)
+    }
+
     static func edit(text: String, instruction: String) async throws -> String {
         try await send("次の文章を、話者の指示に従って書き直してください。\n\n【指示（音声認識結果）】\(instruction)\n\n【文章】\n\(text)")
     }
@@ -44,14 +66,14 @@ enum Claude {
         return try await send(prompt, system: system, tools: tools)
     }
 
-    private static func send(_ userText: String, system: String? = nil, tools: [[String: Any]]? = nil) async throws -> String {
+    private static func send(_ userText: String, system: String? = nil, tools: [[String: Any]]? = nil, maxTokens: Int = 4000) async throws -> String {
         guard let key = Store.d.string(forKey: Store.apiKey), !key.isEmpty else {
             throw APIError(message: "Koeアプリの設定でAPIキーを入れてください")
         }
         let model = Store.modelID
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 4000,
+            "max_tokens": maxTokens,
             "output_config": ["effort": "low"],
             "system": system ?? systemPrompt(),
         ]
@@ -59,7 +81,7 @@ enum Claude {
         var messages: [[String: Any]] = [["role": "user", "content": userText]]
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"
-        req.timeoutInterval = 60
+        req.timeoutInterval = 180
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "content-type")

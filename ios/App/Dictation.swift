@@ -11,12 +11,17 @@ final class Dictation: ObservableObject {
     @Published var warm = false
     @Published var recording = false
     @Published var status = ""
+    /// Results for sessions started inside the app (Action Button, meeting notes).
+    @Published var appResult: (session: String, raw: String, text: String)?
+    @Published var appPII: (session: String, reason: String)?
+    @Published var liveTranscript = ""
 
     private let engine = AVAudioEngine()
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var transcript = ""
+    private var committed = ""   // finished segments of a long recording
     private var finalReceived = false
 
     private var sessionID = ""
@@ -174,6 +179,20 @@ final class Dictation: ObservableObject {
         guard let recognizer, recognizer.isAvailable else {
             setError("この言語の音声認識が使えません"); return
         }
+        committed = ""
+        startRecognitionTask()
+        recording = true
+        Store.d.set(session, forKey: Store.session)
+        Store.d.set("", forKey: Store.partial)
+        Store.d.set("", forKey: Store.result)
+        Store.d.set("recording", forKey: Store.status)
+        DispatchQueue.main.async { self.status = "聞き取り中…" }
+    }
+
+    /// Starts (or restarts, for long recordings) a recognition task. When a segment finishes
+    /// while still recording, its text is kept and a new task continues listening.
+    private func startRecognitionTask() {
+        guard let recognizer else { return }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.addsPunctuation = true
@@ -184,19 +203,43 @@ final class Dictation: ObservableObject {
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             guard let self else { return }
             if let result {
-                self.transcript = result.bestTranscription.formattedString
+                let segment = result.bestTranscription.formattedString
+                self.transcript = self.committed + segment
                 Store.d.set(self.transcript, forKey: Store.partial)
-                if result.isFinal { self.finalReceived = true }
+                DispatchQueue.main.async { self.liveTranscript = self.transcript }
+                if result.isFinal {
+                    if self.recording {
+                        self.committed += segment + (segment.isEmpty ? "" : "\n")
+                        self.startRecognitionTask()
+                    } else { self.finalReceived = true }
+                }
             }
-            if error != nil { self.finalReceived = true }
+            if error != nil {
+                if self.recording { self.committed = self.transcript + "\n"; self.startRecognitionTask() }
+                else { self.finalReceived = true }
+            }
         }
-        recording = true
-        Store.d.set(session, forKey: Store.session)
-        Store.d.set("", forKey: Store.partial)
-        Store.d.set("", forKey: Store.result)
-        Store.d.set("recording", forKey: Store.status)
-        DispatchQueue.main.async { self.status = "聞き取り中…" }
     }
+
+    // MARK: sessions started inside the app (Action Button / Shortcuts, meeting notes)
+
+    @discardableResult
+    func startInApp(kind: String) -> String {
+        let id = "app-" + UUID().uuidString
+        appResult = nil
+        appPII = nil
+        liveTranscript = ""
+        requestPermissions { ok in
+            guard ok else { self.setError("マイクと音声認識を許可してください（設定アプリ → Koe）"); return }
+            self.warmUp()
+            self.start(session: id, mode: Store.currentMode, kind: kind)
+        }
+        return id
+    }
+
+    func stopInApp() { stopRecording() }
+    func cancelInApp() { pendingRaw = ""; cancel() }
+    func sendPendingInApp() { sendPending(session: sessionID) }
 
     private func cancel() {
         task?.cancel(); task = nil
@@ -231,7 +274,11 @@ final class Dictation: ObservableObject {
                 Store.d.set(raw, forKey: Store.result)
                 Store.d.set(hits.joined(separator: "・"), forKey: Store.piiReason)
                 Store.d.set("pii", forKey: Store.status)
-                DispatchQueue.main.async { self.status = "個人情報があるためAIに送っていません" }
+                let reason = hits.joined(separator: "・")
+                DispatchQueue.main.async {
+                    self.status = "個人情報があるためAIに送っていません"
+                    if session.hasPrefix("app-") { self.appPII = (session, reason) }
+                }
                 return
             }
             await self.process(raw: raw, session: session, mode: mode, kind: kind)
@@ -257,10 +304,15 @@ final class Dictation: ObservableObject {
                 text = try await Claude.edit(text: last, instruction: raw)
             } else if kind == "2" {
                 text = try await Claude.ask(question: raw, context: Store.d.string(forKey: Store.askContext) ?? "")
+            } else if kind == "3" {
+                text = Replacements.apply(try await Claude.meetingNotes(transcript: raw))
             } else {
-                text = try await Claude.polish(raw: raw, mode: mode)
+                text = Replacements.apply(try await Claude.polish(raw: raw, mode: mode))
             }
             guard session == self.sessionID else { return }
+            if session.hasPrefix("app-") {
+                DispatchQueue.main.async { self.appResult = (session, raw, text) }
+            }
             Store.d.set(text, forKey: Store.result)
             Store.d.set("done", forKey: Store.status)
             // Privacy: only Ask questions are kept in history; dictation is never stored.

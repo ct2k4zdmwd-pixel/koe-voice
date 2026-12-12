@@ -3,12 +3,16 @@ import SwiftUI
 @main
 struct KoeApp: App {
     @StateObject private var dictation = Dictation.shared
+    @StateObject private var router = AppRouter.shared
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(dictation)
                 .onOpenURL { dictation.open(url: $0) }
+                .sheet(item: $router.route) { r in
+                    RecordSheet(meeting: r == .meeting).environmentObject(dictation)
+                }
         }
     }
 }
@@ -23,6 +27,7 @@ struct ContentView: View {
     @State private var customModes: [Mode] = Mode.custom
     @State private var newModeName = ""
     @State private var newModeInstruction = ""
+    @State private var replacements = Store.d.string(forKey: Replacements.key) ?? ""
     @State private var ownInfo = UserDefaults.standard.string(forKey: PII.ownInfoKey) ?? ""
 
     private let models = [
@@ -46,6 +51,14 @@ struct ContentView: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                }
+
+                Section("道具") {
+                    Button { AppRouter.shared.route = .quickDictate } label: { Label("今すぐ音声入力（結果をコピー）", systemImage: "mic.fill") }
+                    NavigationLink { MeetingListView().environmentObject(dictation) } label: { Label("会議メモ", systemImage: "person.3.fill") }
+                    NavigationLink { FileTranscribeView() } label: { Label("音声・動画ファイルを文字起こし", systemImage: "waveform") }
+                    Text("アクションボタンで使うには：設定アプリ → アクションボタン → ショートカット → Koe →「Koeで音声入力」。押すと録音が始まり、完了で整えた文章がコピーされます。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
 
                 Section("はじめに") {
@@ -107,6 +120,13 @@ struct ContentView: View {
                 Section("マイ辞書（1行に1語）") {
                     TextEditor(text: $dictionary).frame(minHeight: 90)
                         .onChange(of: dictionary) { _, v in Store.d.set(v, forKey: Store.dictionary) }
+                }
+
+                Section("自動置き換え（1行に1つ「元→置き換え後」）") {
+                    TextEditor(text: $replacements).frame(minHeight: 70)
+                        .onChange(of: replacements) { _, v in Store.d.set(v, forKey: Replacements.key) }
+                    Text("例：かぶしきがいしゃ→株式会社 / よろしくです→よろしくお願いいたします。AIで整えた後の文章に毎回適用します。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
 
                 Section("プライバシー") {
