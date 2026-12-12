@@ -78,12 +78,22 @@ struct ContentView: View {
                         .onChange(of: dictionary) { _, v in Store.d.set(v, forKey: Store.dictionary) }
                 }
 
-                Section("履歴") {
+                Section("プライバシー") {
+                    Toggle("個人情報の入力欄では純正キーボードに切り替える", isOn: Binding(
+                        get: { Store.autoSwitchInPrivateFields },
+                        set: { Store.d.set($0, forKey: Store.autoSwitchPrivate) }
+                    ))
+                    Text("名前・生年月日・電話番号・メール・住所・カード番号・ワンタイムコードなどの欄を開くと、自動で次のキーボードに切り替えます。キーボードの並び順で、Koeのすぐ下に「日本語-ローマ字」を置いてください。パスワード欄はiPhoneが自動で純正キーボードにします。\nキーボードで打った文字と漢字変換はiPhoneの中だけで処理され、保存も送信もしません。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+
+                Section("質問の履歴（音声入力の内容は保存しません）") {
                     if history.isEmpty { Text("まだありません").foregroundStyle(.secondary) }
                     ForEach(history.prefix(30)) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.date.formatted(date: .abbreviated, time: .shortened) + " · " + (Mode(rawValue: item.mode)?.label ?? (item.mode == "ask" ? "質問" : "修正")))
+                            Text(item.date.formatted(date: .abbreviated, time: .shortened) + " · " + "質問")
                                 .font(.caption).foregroundStyle(.secondary)
+                            Text(item.raw).font(.subheadline).bold()
                             Text(item.text).textSelection(.enabled)
                         }
                     }

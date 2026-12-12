@@ -230,7 +230,8 @@ final class Dictation: ObservableObject {
                 guard session == self.sessionID else { return }
                 Store.d.set(text, forKey: Store.result)
                 Store.d.set("done", forKey: Store.status)
-                History.add(HistoryItem(mode: kind == "1" ? "edit" : kind == "2" ? "ask" : mode.rawValue, raw: raw, text: text))
+                // Privacy: only Ask questions are kept in history; dictation is never stored.
+                if kind == "2" { History.add(HistoryItem(mode: "ask", raw: raw, text: text)) }
                 self.lastActivity = Date()
                 DispatchQueue.main.async { self.status = "完了" }
             } catch {

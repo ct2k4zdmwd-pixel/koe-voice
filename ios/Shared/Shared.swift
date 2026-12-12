@@ -88,6 +88,7 @@ enum Store {
     static let lastResult = "lastResult"    // last text inserted, used by speak-to-edit
     static let askContext = "askContext"    // selected or nearby text sent with an Ask question
     // commands written by the keyboard
+    static let autoSwitchPrivate = "autoSwitchPrivate"  // Bool, default true
     static let command = "command"          // "start|<id>|<mode>|<edit>" or "stop|<id>"
 
     static var d: UserDefaults { AppGroup.defaults }
@@ -99,6 +100,10 @@ enum Store {
 
     static var modelID: String { d.string(forKey: model) ?? "claude-haiku-5-5" }
     static var localeID: String { d.string(forKey: locale) ?? "ja-JP" }
+
+    static var autoSwitchInPrivateFields: Bool {
+        d.object(forKey: autoSwitchPrivate) as? Bool ?? true
+    }
 
     static var appIsWarm: Bool {
         Date().timeIntervalSince1970 - d.double(forKey: heartbeat) < 2.5
@@ -114,9 +119,13 @@ struct HistoryItem: Codable, Identifiable {
 }
 
 enum History {
+    /// Only Ask questions are kept. Older dictation entries are dropped on load.
     static func load() -> [HistoryItem] {
         guard let data = Store.d.data(forKey: Store.history) else { return [] }
-        return (try? JSONDecoder().decode([HistoryItem].self, from: data)) ?? []
+        let all = (try? JSONDecoder().decode([HistoryItem].self, from: data)) ?? []
+        let asks = all.filter { $0.mode == "ask" }
+        if asks.count != all.count, let d = try? JSONEncoder().encode(asks) { Store.d.set(d, forKey: Store.history) }
+        return asks
     }
     static func add(_ item: HistoryItem) {
         var all = load()

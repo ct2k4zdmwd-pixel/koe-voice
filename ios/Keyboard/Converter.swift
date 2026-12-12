@@ -8,6 +8,8 @@ final class Converter: @unchecked Sendable {
     private var converter: KanaKanjiConverter?
     private var options: ConvertRequestOptions?
     private var generation = 0
+    /// Off in personal-information fields so nothing typed there is remembered.
+    var learning = true
 
     /// What the user is typing (owned by the main thread).
     var composing = ComposingText()
@@ -67,6 +69,7 @@ final class Converter: @unchecked Sendable {
     /// The user picked a candidate: remember it for learning and drop the converted prefix.
     func commit(_ candidate: Candidate) {
         composing.prefixComplete(composingCount: candidate.composingCount)
+        guard learning else { if !isComposing { reset() }; return }
         queue.async {
             self.converter?.setCompletedData(candidate)
             self.converter?.updateLearningData(candidate)

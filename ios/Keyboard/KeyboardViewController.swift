@@ -84,8 +84,45 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         converter.warmUp()
     }
 
+    /// Fields for personal information. Apps mark them with a content type (the same hint AutoFill uses).
+    private var isPrivateField: Bool {
+        let proxy = textDocumentProxy
+        if proxy.isSecureTextEntry == true { return true }
+        if let t = proxy.textContentType ?? nil {
+            var sensitive: Set<UITextContentType> = [
+                .name, .namePrefix, .givenName, .middleName, .familyName, .nameSuffix, .nickname,
+                .username, .password, .newPassword, .oneTimeCode,
+                .emailAddress, .telephoneNumber,
+                .fullStreetAddress, .streetAddressLine1, .streetAddressLine2, .addressCity, .addressState,
+                .addressCityAndState, .sublocality, .postalCode, .countryName,
+                .creditCardNumber, .organizationName, .jobTitle, .location,
+            ]
+            sensitive.formUnion([.birthdate, .birthdateDay, .birthdateMonth, .birthdateYear,
+                                 .creditCardName, .creditCardGivenName, .creditCardFamilyName,
+                                 .creditCardSecurityCode, .creditCardExpiration, .creditCardType])
+            if sensitive.contains(t) { return true }
+        }
+        return [.phonePad, .namePhonePad, .emailAddress].contains(proxy.keyboardType ?? .default)
+    }
+
+    /// In personal-information fields: hand over to the next keyboard (stock Japanese), or if
+    /// the user turned that off, stay but disable AI voice tools and conversion learning.
+    private func applyPrivacy() {
+        let priv = isPrivateField
+        converter.learning = !priv
+        privateMode = priv
+        if priv && Store.autoSwitchInPrivateFields && voice == .idle {
+            commitRaw()
+            advanceToNextInputMode()
+        }
+        renderTopBar()
+    }
+
+    private var privateMode = false
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        applyPrivacy()
         // resume a dictation that was started before the keyboard was hidden (e.g. after opening the app)
         let status = Store.d.string(forKey: Store.status) ?? "idle"
         if let s = Store.d.string(forKey: Store.session), !s.isEmpty, s == sessionID || sessionID.isEmpty,
@@ -104,6 +141,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if isPrivateField != privateMode { applyPrivacy() }
         // the host app cleared the field (e.g. message sent): drop our composition
         if converter.isComposing, (textDocumentProxy.documentContextBeforeInput ?? "").isEmpty,
            (textDocumentProxy.documentContextAfterInput ?? "").isEmpty {
@@ -476,6 +514,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func beginVoice(kind: String) {
+        if privateMode {
+            flash("個人情報の入力欄では、音声入力とAIは使えません")
+            return
+        }
         guard hasFullAccess else {
             flash("設定 → 一般 → キーボード → Koe で「フルアクセスを許可」をオンにしてください")
             return
