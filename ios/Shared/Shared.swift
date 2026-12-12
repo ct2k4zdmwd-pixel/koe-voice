@@ -40,32 +40,51 @@ enum AppGroup {
     }
 }
 
-enum Mode: String, CaseIterable, Identifiable {
-    case clean, summary, bullets, email, chat, write, english
+/// A way of turning speech into text. Built-in modes plus the user's own custom modes.
+struct Mode: Codable, Hashable, Identifiable {
+    var rawValue: String   // id: built-in name, or "custom-<uuid>"
+    var label: String
+    var instruction: String
     var id: String { rawValue }
+    var isCustom: Bool { rawValue.hasPrefix("custom-") }
 
-    var label: String {
-        switch self {
-        case .clean: return "整文"
-        case .summary: return "要約"
-        case .bullets: return "箇条書き"
-        case .email: return "メール"
-        case .chat: return "チャット"
-        case .write: return "代筆"
-        case .english: return "英訳"
+    static let clean = Mode(rawValue: "clean", label: "整文", instruction: "話し言葉を自然な書き言葉に整えてください。「えー」「あの」などのフィラー、言い直し、重複を取り除き、句読点と改行を適切に入れてください。内容は足さず、意味は変えないでください。途中で言い直した場合は最後の意図を採用してください。箇条書きや手順として話された部分はリストにしてください。")
+
+    static let builtIn: [Mode] = [
+        .clean,
+        Mode(rawValue: "summary", label: "要約", instruction: "話した内容の要点を短く要約してください。最初に1行の結論、その後に必要なら補足を2〜3行で。"),
+        Mode(rawValue: "bullets", label: "箇条書き", instruction: "話した内容を整理して箇条書きにしてください。手順があれば番号付きリストにしてください。"),
+        Mode(rawValue: "email", label: "メール", instruction: "話した内容をもとに、丁寧で簡潔なビジネスメールの本文を作ってください。宛名と署名は入れないでください。"),
+        Mode(rawValue: "chat", label: "チャット", instruction: "話した内容を、LINEやSlackで送るカジュアルで短いメッセージに整えてください。"),
+        Mode(rawValue: "write", label: "代筆", instruction: "話した内容は『こういう文章を書いて』という依頼です。依頼どおりの文章を作成してください。"),
+        Mode(rawValue: "english", label: "英訳", instruction: "話した内容を整えた上で、自然な英語に翻訳してください。英文のみを出力してください。"),
+    ]
+
+    static let customKey = "customModes"
+
+    /// The user's own modes, written in the Koe app.
+    static var custom: [Mode] {
+        get {
+            guard let data = AppGroup.defaults.data(forKey: customKey) else { return [] }
+            return (try? JSONDecoder().decode([Mode].self, from: data)) ?? []
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) { AppGroup.defaults.set(data, forKey: customKey) }
         }
     }
 
-    var instruction: String {
-        switch self {
-        case .clean: return "話し言葉を自然な書き言葉に整えてください。「えー」「あの」などのフィラー、言い直し、重複を取り除き、句読点と改行を適切に入れてください。内容は足さず、意味は変えないでください。途中で言い直した場合は最後の意図を採用してください。箇条書きや手順として話された部分はリストにしてください。"
-        case .summary: return "話した内容の要点を短く要約してください。最初に1行の結論、その後に必要なら補足を2〜3行で。"
-        case .bullets: return "話した内容を整理して箇条書きにしてください。手順があれば番号付きリストにしてください。"
-        case .email: return "話した内容をもとに、丁寧で簡潔なビジネスメールの本文を作ってください。宛名と署名は入れないでください。"
-        case .chat: return "話した内容を、LINEやSlackで送るカジュアルで短いメッセージに整えてください。"
-        case .write: return "話した内容は『こういう文章を書いて』という依頼です。依頼どおりの文章を作成してください。"
-        case .english: return "話した内容を整えた上で、自然な英語に翻訳してください。英文のみを出力してください。"
-        }
+    static var allCases: [Mode] { builtIn + custom }
+
+    init(rawValue: String, label: String, instruction: String) {
+        self.rawValue = rawValue
+        self.label = label
+        self.instruction = instruction
+    }
+
+    /// Looks a mode up by id among built-in and custom modes.
+    init?(rawValue: String) {
+        guard let m = Mode.allCases.first(where: { $0.rawValue == rawValue }) else { return nil }
+        self = m
     }
 }
 
@@ -96,7 +115,7 @@ enum Store {
 
     static var currentMode: Mode {
         get { Mode(rawValue: d.string(forKey: mode) ?? "") ?? .clean }
-        set { d.set(newValue.rawValue, forKey: mode) }
+        set { d.set(newValue.rawValue, forKey: mode) }  // stores the id
     }
 
     static var modelID: String { d.string(forKey: model) ?? "claude-haiku-5-5" }

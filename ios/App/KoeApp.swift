@@ -20,6 +20,9 @@ struct ContentView: View {
     @State private var locale = Store.localeID
     @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
     @State private var history: [HistoryItem] = History.load()
+    @State private var customModes: [Mode] = Mode.custom
+    @State private var newModeName = ""
+    @State private var newModeInstruction = ""
     @State private var ownInfo = UserDefaults.standard.string(forKey: PII.ownInfoKey) ?? ""
 
     private let models = [
@@ -71,6 +74,33 @@ struct ContentView: View {
                         set: { $0 ? dictation.requestPermissions { ok in if ok { dictation.warmUp() } } : dictation.coolDown() }
                     ))
                     Text("待機中は、キーボードからアプリを切り替えずに録音できます。最後に使ってから5分で自動的にオフになります。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+
+                Section("自分専用のモード") {
+                    ForEach(customModes) { m in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("⭐️ " + m.label).bold()
+                            Text(m.instruction).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                    }
+                    .onDelete { idx in
+                        customModes.remove(atOffsets: idx)
+                        Mode.custom = customModes
+                    }
+                    TextField("モード名（例：議事録）", text: $newModeName)
+                    TextField("AIへの指示（例：日付・参加者・決定事項・宿題に分けてまとめて）", text: $newModeInstruction, axis: .vertical)
+                        .lineLimit(2...5)
+                    Button("モードを追加") {
+                        let name = newModeName.trimmingCharacters(in: .whitespaces)
+                        let inst = newModeInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !name.isEmpty, !inst.isEmpty else { return }
+                        customModes.append(Mode(rawValue: "custom-" + UUID().uuidString, label: name, instruction: inst))
+                        Mode.custom = customModes
+                        newModeName = ""; newModeInstruction = ""
+                    }
+                    .disabled(newModeName.isEmpty || newModeInstruction.isEmpty)
+                    Text("追加したモードはキーボード上部に⭐️付きで出ます。左にスワイプで削除できます。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 

@@ -124,6 +124,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        rebuildModeChips()
         applyPrivacy()
         // resume a dictation that was started before the keyboard was hidden (e.g. after opening the app)
         let status = Store.d.string(forKey: Store.status) ?? "idle"
@@ -191,8 +192,15 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         sep.widthAnchor.constraint(equalToConstant: 1).isActive = true
         sep.heightAnchor.constraint(equalToConstant: 20).isActive = true
         toolStack.addArrangedSubview(sep)
+        rebuildModeChips()
+    }
+
+    /// Mode chips (built-in + the user's custom modes). Rebuilt when the keyboard appears.
+    private func rebuildModeChips() {
+        modeButtons.values.forEach { $0.removeFromSuperview() }
+        modeButtons = [:]
         for mode in Mode.allCases {
-            let b = chip(mode.label)
+            let b = chip(mode.isCustom ? "⭐️ " + mode.label : mode.label)
             b.addAction(UIAction { [weak self] _ in Store.currentMode = mode; self?.renderTopBar() }, for: .touchUpInside)
             modeButtons[mode] = b
             toolStack.addArrangedSubview(b)
@@ -225,7 +233,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         } else {
             let current = Store.currentMode
             for (mode, b) in modeButtons {
-                let on = mode == current
+                let on = mode.rawValue == current.rawValue
                 b.backgroundColor = on ? .systemBlue : specialColor.withAlphaComponent(0.5)
                 b.setTitleColor(on ? .white : .label, for: .normal)
             }
@@ -309,6 +317,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }, for: .touchDown)
         b.addAction(UIAction { _ in b.backgroundColor = base }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
 
+        if label == "空白" || label == "space" {
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(spaceHeld(_:)))
+            hold.minimumPressDuration = 0.45
+            b.addGestureRecognizer(hold)
+        }
+
         switch label {
         case "🌐":
             b.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
@@ -317,7 +331,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             b.addAction(UIAction { [weak self] _ in self?.deleteTimer?.invalidate() }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
         default:
             // characters fire on touch-down so typing feels instant
-            let onRelease: Set<String> = ["🎤", "123", "ABC", "あ", "⇧"]
+            let onRelease: Set<String> = ["🎤", "123", "ABC", "あ", "⇧", "空白", "space"]
             b.addAction(UIAction { [weak self] _ in self?.tap(label) }, for: onRelease.contains(label) ? .touchUpInside : .touchDown)
         }
         return b
@@ -350,6 +364,26 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             commitRaw()
             textDocumentProxy.insertText(s)
             if shifted && layer == .english { shifted = false; buildKeys() }
+        }
+    }
+
+    private var holdToTalk = false
+
+    /// Hold the space bar to talk, release to finish (when the Koe app is already listening in the background).
+    @objc private func spaceHeld(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard voice == .idle else { return }
+            holdToTalk = Store.appIsWarm
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            beginVoice(kind: "0")
+        case .ended, .cancelled:
+            if holdToTalk, voice == .recording {
+                send("stop|\(sessionID)")
+                voice = .processing
+            }
+            holdToTalk = false
+        default: break
         }
     }
 
