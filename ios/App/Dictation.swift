@@ -44,27 +44,67 @@ final class Dictation: ObservableObject {
     func warmUp() {
         guard !warm else { return }
         do {
-            let s = AVAudioSession.sharedInstance()
-            try s.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
-            try s.setActive(true)
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
-                self?.request?.append(buf)
-            }
-            engine.prepare()
-            try engine.start()
+            try startEngine()
         } catch {
             setError("マイクを開始できませんでした: \(error.localizedDescription)")
             return
         }
+        observeAudioSession()
         warm = true
         lastActivity = Date()
         lastCommand = Store.d.string(forKey: Store.command) ?? ""
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
+    }
+
+    /// Records alongside other audio: videos and music keep playing (mixWithOthers, no ducking),
+    /// play out of the speaker so the mic can hear them (defaultToSpeaker), and no echo
+    /// cancellation removes them (measurement mode), so their speech is transcribed too.
+    /// A2DP only (not HFP) so AirPods keep high-quality playback instead of switching to call mode.
+    private func startEngine() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .measurement,
+                          options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        try? s.setPrefersNoInterruptionsFromSystemAlerts(true)
+        try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        try s.setActive(true)
+        if let builtIn = s.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            try? s.setPreferredInput(builtIn)
+        }
+        if engine.isRunning { engine.stop() }
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
+            self?.request?.append(buf)
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    private var observing = false
+
+    /// If another app (a video player, a call, Siri) interrupts or changes the audio route,
+    /// restart the mic so recording carries on.
+    private func observeAudioSession() {
+        guard !observing else { return }
+        observing = true
+        let nc = NotificationCenter.default
+        let restart: (Notification) -> Void = { [weak self] _ in
+            guard let self, self.warm else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { try? self.startEngine() }
+        }
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+            let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if raw == AVAudioSession.InterruptionType.ended.rawValue { restart(n) }
+        }
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main, using: restart)
+        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main, using: restart)
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, self.warm, !self.engine.isRunning else { return }
+            restart(n)
+        }
     }
 
     func coolDown() {
