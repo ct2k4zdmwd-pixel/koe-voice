@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# Only the newest push matters: cancel older builds so a stale IPA never overwrites a newer one.
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15-intel
