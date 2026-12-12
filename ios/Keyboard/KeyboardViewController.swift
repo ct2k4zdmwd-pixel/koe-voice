@@ -179,8 +179,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         ask.addAction(UIAction { [weak self] _ in self?.beginVoice(kind: "2") }, for: .touchUpInside)
         let edit = chip("✏️ 声で修正")
         edit.addAction(UIAction { [weak self] _ in self?.beginVoice(kind: "1") }, for: .touchUpInside)
+        let addWord = chip("📖 辞書に追加")
+        addWord.addAction(UIAction { [weak self] _ in self?.addSelectionToDictionary() }, for: .touchUpInside)
         toolStack.addArrangedSubview(ask)
         toolStack.addArrangedSubview(edit)
+        toolStack.addArrangedSubview(addWord)
         let sep = UIView()
         sep.backgroundColor = .separator
         sep.widthAnchor.constraint(equalToConstant: 1).isActive = true
@@ -612,6 +615,21 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             Store.d.set("idle", forKey: Store.status)
         default: break
         }
+    }
+
+    /// Adds the selected word (a name, a term) to My Dictionary so voice input and AI spell it right.
+    private func addSelectionToDictionary() {
+        guard !privateMode else { return }
+        let word = (textDocumentProxy.selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty, word.count <= 30, !word.contains("\n") else {
+            flash("辞書に入れたい言葉を選択してから押してください")
+            return
+        }
+        var words = (Store.d.string(forKey: Store.dictionary) ?? "").split(separator: "\n").map(String.init)
+        if words.contains(word) { flash("「\(word)」はもう辞書にあります"); return }
+        words.append(word)
+        Store.d.set(words.joined(separator: "\n"), forKey: Store.dictionary)
+        flash("「\(word)」を辞書に追加しました")
     }
 
     /// Speak-to-edit replaces the text Koe inserted last, if it is still right before the cursor.
