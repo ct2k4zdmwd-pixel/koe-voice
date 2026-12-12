@@ -26,9 +26,9 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          xcodebuild -project Koe.xcodeproj -target Koe -sdk iphoneos -configuration Release \
+          xcodebuild -project Koe.xcodeproj -scheme Koe -sdk iphoneos -configuration Release -destination "generic/platform=iOS" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            SYMROOT="$PWD/build" build | tail -n 200
+            -derivedDataPath "$PWD/dd" -skipPackagePluginValidation -skipMacroValidation SYMROOT="$PWD/build" build | tail -n 200
 
       - name: Ad-hoc sign with entitlements and package IPA
         working-directory: ios
