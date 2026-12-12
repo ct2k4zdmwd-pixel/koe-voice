@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var locale = Store.localeID
     @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
     @State private var history: [HistoryItem] = History.load()
+    @State private var ownInfo = UserDefaults.standard.string(forKey: PII.ownInfoKey) ?? ""
 
     private let models = [
         ("claude-opus-5-5", "Opus 5.5（高品質）"),
@@ -84,6 +85,13 @@ struct ContentView: View {
                         set: { Store.d.set($0, forKey: Store.autoSwitchPrivate) }
                     ))
                     Text("名前・生年月日・電話番号・メール・住所・カード番号・ワンタイムコードなどの欄を開くと、自動で次のキーボードに切り替えます。キーボードの並び順で、Koeのすぐ下に「日本語-ローマ字」を置いてください。パスワード欄はiPhoneが自動で純正キーボードにします。\nキーボードで打った文字と漢字変換はiPhoneの中だけで処理され、保存も送信もしません。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+
+                Section("AIに送らない自分の情報（1行に1つ）") {
+                    TextEditor(text: $ownInfo).frame(minHeight: 70)
+                        .onChange(of: ownInfo) { _, v in UserDefaults.standard.set(v, forKey: PII.ownInfoKey) }
+                    Text("氏名・住所・生年月日などを書いておくと、話した内容にそれが入っているときはAIに送らず確認します。電話番号・メール・住所・カード番号・パスワードなどの形も自動で見つけます。ここに書いた内容はこのiPhoneの中にだけ保存されます。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 

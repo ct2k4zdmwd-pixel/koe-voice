@@ -140,7 +140,10 @@ final class Dictation: ObservableObject {
         case "stop" where parts[1] == sessionID:
             stopRecording()
         case "cancel" where parts[1] == sessionID:
+            pendingRaw = ""
             cancel()
+        case "force":
+            sendPending(session: parts[1])
         default: break
         }
     }
@@ -217,26 +220,55 @@ final class Dictation: ObservableObject {
             self.request = nil
             let raw = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !raw.isEmpty else { self.setError("声が聞き取れませんでした"); return }
-            do {
-                let text: String
-                if kind == "1" {
-                    let last = Store.d.string(forKey: Store.lastResult) ?? ""
-                    text = try await Claude.edit(text: last, instruction: raw)
-                } else if kind == "2" {
-                    text = try await Claude.ask(question: raw, context: Store.d.string(forKey: Store.askContext) ?? "")
-                } else {
-                    text = try await Claude.polish(raw: raw, mode: mode)
-                }
-                guard session == self.sessionID else { return }
-                Store.d.set(text, forKey: Store.result)
-                Store.d.set("done", forKey: Store.status)
-                // Privacy: only Ask questions are kept in history; dictation is never stored.
-                if kind == "2" { History.add(HistoryItem(mode: "ask", raw: raw, text: text)) }
-                self.lastActivity = Date()
-                DispatchQueue.main.async { self.status = "完了" }
-            } catch {
-                self.setError(error.localizedDescription)
+
+            // Privacy check on the device before anything leaves it.
+            var checked = raw
+            if kind == "2" { checked += "\n" + (Store.d.string(forKey: Store.askContext) ?? "") }
+            if kind == "1" { checked += "\n" + (Store.d.string(forKey: Store.lastResult) ?? "") }
+            let hits = PII.detect(checked)
+            if !hits.isEmpty {
+                self.pendingRaw = raw
+                Store.d.set(raw, forKey: Store.result)
+                Store.d.set(hits.joined(separator: "・"), forKey: Store.piiReason)
+                Store.d.set("pii", forKey: Store.status)
+                DispatchQueue.main.async { self.status = "個人情報があるためAIに送っていません" }
+                return
             }
+            await self.process(raw: raw, session: session, mode: mode, kind: kind)
+        }
+    }
+
+    private var pendingRaw = ""
+
+    /// The user chose "send anyway" after the privacy warning.
+    private func sendPending(session: String) {
+        guard session == sessionID, !pendingRaw.isEmpty else { return }
+        let raw = pendingRaw
+        pendingRaw = ""
+        Store.d.set("processing", forKey: Store.status)
+        Task { await self.process(raw: raw, session: session, mode: self.mode, kind: self.kind) }
+    }
+
+    private func process(raw: String, session: String, mode: Mode, kind: String) async {
+        do {
+            let text: String
+            if kind == "1" {
+                let last = Store.d.string(forKey: Store.lastResult) ?? ""
+                text = try await Claude.edit(text: last, instruction: raw)
+            } else if kind == "2" {
+                text = try await Claude.ask(question: raw, context: Store.d.string(forKey: Store.askContext) ?? "")
+            } else {
+                text = try await Claude.polish(raw: raw, mode: mode)
+            }
+            guard session == self.sessionID else { return }
+            Store.d.set(text, forKey: Store.result)
+            Store.d.set("done", forKey: Store.status)
+            // Privacy: only Ask questions are kept in history; dictation is never stored.
+            if kind == "2" { History.add(HistoryItem(mode: "ask", raw: raw, text: text)) }
+            self.lastActivity = Date()
+            DispatchQueue.main.async { self.status = "完了" }
+        } catch {
+            self.setError(error.localizedDescription)
         }
     }
 

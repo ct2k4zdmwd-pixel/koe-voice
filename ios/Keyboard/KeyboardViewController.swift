@@ -41,6 +41,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private let cancelButton = UIButton(type: .system)
     private let answerView = UITextView()
     private let answerButtons = UIStackView()
+    private let piiButtons = UIStackView()
+    private var showingPII = false
     private var modeButtons: [Mode: UIButton] = [:]
     private var deleteTimer: Timer?
 
@@ -476,7 +478,26 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         answerButtons.isHidden = true
         answerButtons.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
-        let stack = UIStackView(arrangedSubviews: [statusLabel, doneButton, cancelButton, answerView, answerButtons])
+        // privacy warning: personal info found, nothing was sent
+        func piiButton(_ title: String, primary: Bool, _ action: @escaping () -> Void) -> UIButton {
+            let b = UIButton(type: .system)
+            b.setTitle(title, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 15, weight: primary ? .semibold : .regular)
+            b.setTitleColor(primary ? .white : .label, for: .normal)
+            b.backgroundColor = primary ? .systemBlue : specialColor
+            b.layer.cornerRadius = 8
+            b.addAction(UIAction { _ in action() }, for: .touchUpInside)
+            return b
+        }
+        piiButtons.addArrangedSubview(piiButton("やめる", primary: false) { [weak self] in self?.resolvePII(.cancel) })
+        piiButtons.addArrangedSubview(piiButton("それでも送る", primary: false) { [weak self] in self?.resolvePII(.send) })
+        piiButtons.addArrangedSubview(piiButton("AIなしで入力", primary: true) { [weak self] in self?.resolvePII(.insertRaw) })
+        piiButtons.spacing = 8
+        piiButtons.distribution = .fillEqually
+        piiButtons.isHidden = true
+        piiButtons.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        let stack = UIStackView(arrangedSubviews: [statusLabel, doneButton, cancelButton, answerView, answerButtons, piiButtons])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 10
@@ -491,6 +512,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             answerView.widthAnchor.constraint(equalTo: stack.widthAnchor),
             answerView.heightAnchor.constraint(equalToConstant: 180),
             answerButtons.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            piiButtons.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
     }
 
@@ -608,12 +630,45 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             textDocumentProxy.insertText(text)
             Store.d.set(text, forKey: Store.lastResult)
             voice = .idle
+        case "pii":
+            guard !showingPII else { return }
+            showingPII = true
+            let reason = Store.d.string(forKey: Store.piiReason) ?? "個人情報"
+            statusLabel.text = "⚠️ \(reason)が含まれているようなので、AIには送っていません。"
+            statusLabel.isHidden = false
+            overlay.isHidden = false
+            doneButton.isHidden = true
+            cancelButton.isHidden = true
+            piiButtons.isHidden = false
         case "error":
             poller?.invalidate()
             voice = .idle
             flash(Store.d.string(forKey: Store.errorMessage) ?? "エラーが起きました")
             Store.d.set("idle", forKey: Store.status)
         default: break
+        }
+    }
+
+    private enum PIIChoice { case cancel, send, insertRaw }
+
+    private func resolvePII(_ choice: PIIChoice) {
+        showingPII = false
+        piiButtons.isHidden = true
+        switch choice {
+        case .cancel:
+            send("cancel|\(sessionID)")
+            poller?.invalidate()
+            voice = .idle
+        case .send:
+            send("force|\(sessionID)")
+            voice = .processing
+            startPolling()
+        case .insertRaw:
+            let raw = Store.d.string(forKey: Store.result) ?? ""
+            send("cancel|\(sessionID)")
+            poller?.invalidate()
+            if kind != "2" && kind != "1" { textDocumentProxy.insertText(raw) }
+            voice = .idle
         }
     }
 
