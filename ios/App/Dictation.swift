@@ -196,7 +196,10 @@ final class Dictation: ObservableObject {
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.addsPunctuation = true
-        if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        // On-device by default (private). "High accuracy" lets Apple's server recognize, which is better with kanji.
+        if recognizer.supportsOnDeviceRecognition, !Store.d.bool(forKey: Store.serverRecognition) {
+            req.requiresOnDeviceRecognition = true
+        }
         let words = (Store.d.string(forKey: Store.dictionary) ?? "").split(separator: "\n").map(String.init)
         if !words.isEmpty { req.contextualStrings = words }
         request = req

@@ -48,10 +48,37 @@ struct Mode: Codable, Hashable, Identifiable {
     var id: String { rawValue }
     var isCustom: Bool { rawValue.hasPrefix("custom-") }
 
-    static let clean = Mode(rawValue: "clean", label: "整文", instruction: "話し言葉を自然な書き言葉に整えてください。「えー」「あの」などのフィラー、言い直し、重複を取り除き、句読点と改行を適切に入れてください。内容は足さず、意味は変えないでください。途中で言い直した場合は最後の意図を採用してください。箇条書きや手順として話された部分はリストにしてください。")
+    /// Typeless-style: turns speech into text you could send as is.
+    static let clean = Mode(rawValue: "clean", label: "しっかり整文", instruction: """
+    話した内容を、そのまま人に送れる読みやすい文章に整えてください（しっかり整える）。
+    - 「えー」「あの」「なんか」「まあ」などのフィラー、言いよどみを削除する
+    - 言い直し・訂正は最後の意図だけを残す（例：「明日、いや明後日に」→「明後日に」）
+    - 同じことを何度か繰り返した部分は1つにまとめる
+    - 話し言葉の崩れ（「〜じゃないですか」「〜って感じで」など）は自然な書き言葉に直すが、話者の口調（敬語／タメ口）は保つ
+    - 句読点・改行・段落を適切に入れる。列挙や手順は「・」の箇条書きや番号付きリストにする
+    - 内容は足さない・削らない・意味を変えない。事実や数字はそのまま
+    例）入力「えーと明日の会議なんですけど、あの、10時から、あ、いや11時からで、で、資料はえー3つあって、見積もりとスケジュールと、あと議事録です」
+    出力「明日の会議は11時からです。資料は次の3つです。
+    ・見積もり
+    ・スケジュール
+    ・議事録」
+    """)
+
+    /// Aqua Voice-style: keeps what you said, only light cleanup.
+    static let light = Mode(rawValue: "light", label: "ほぼそのまま", instruction: """
+    話した内容を、言葉づかいや語順をできるだけそのまま残して文字にしてください（軽く整えるだけ）。
+    - 音声認識の誤変換・誤字だけを直す
+    - 句読点と、話の切れ目での改行を入れる
+    - 「えー」「あのー」など意味のない間投詞だけ削除する。それ以外の言葉は削らない
+    - 言い直しや繰り返しも基本的にそのまま残す。箇条書きへの変換や言い換え・要約はしない
+    - 話者のニュアンス・口調・言い回しを変えない
+    例）入力「えーと明日の会議なんですけどあの10時からあいや11時からで資料は3つあって見積もりとスケジュールと議事録です」
+    出力「明日の会議なんですけど、10時から、いや11時からで、資料は3つあって、見積もりとスケジュールと議事録です。」
+    """)
 
     static let builtIn: [Mode] = [
         .clean,
+        .light,
         Mode(rawValue: "summary", label: "要約", instruction: "話した内容の要点を短く要約してください。最初に1行の結論、その後に必要なら補足を2〜3行で。"),
         Mode(rawValue: "bullets", label: "箇条書き", instruction: "話した内容を整理して箇条書きにしてください。手順があれば番号付きリストにしてください。"),
         Mode(rawValue: "email", label: "メール", instruction: "話した内容をもとに、丁寧で簡潔なビジネスメールの本文を作ってください。宛名と署名は入れないでください。"),
@@ -109,6 +136,7 @@ enum Store {
     static let askContext = "askContext"    // selected or nearby text sent with an Ask question
     // commands written by the keyboard
     static let autoSwitchPrivate = "autoSwitchPrivate"  // Bool, default true
+    static let serverRecognition = "serverRecognition"  // Bool, default false: Apple's server ASR (more accurate kanji)
     static let command = "command"          // "start|<id>|<mode>|<edit>" or "stop|<id>"
 
     static var d: UserDefaults { AppGroup.defaults }

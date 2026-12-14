@@ -125,6 +125,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         rebuildModeChips()
+        haptic.prepare()
         applyPrivacy()
         // resume a dictation that was started before the keyboard was hidden (e.g. after opening the app)
         let status = Store.d.string(forKey: Store.status) ?? "idle"
@@ -207,27 +208,46 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
+    private var candidateButtons: [UIButton] = []
+    private let pendingLabel = UILabel()
+    private var letterKeys: [(button: UIButton, char: String)] = []
+    private weak var shiftKey: KeyButton?
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
+
     private func renderTopBar() {
         let composing = converter.isComposing
         toolScroll.isHidden = composing
         candidateScroll.isHidden = !composing
         if composing {
-            candidateStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            let list = Array(candidates.prefix(12))
-            if list.isEmpty {
-                let l = UILabel()
-                l.text = converter.display
-                l.textColor = .secondaryLabel
-                candidateStack.addArrangedSubview(l)
+            if candidateButtons.isEmpty {
+                pendingLabel.textColor = .secondaryLabel
+                candidateStack.addArrangedSubview(pendingLabel)
+                for i in 0..<12 {
+                    let b = UIButton(type: .system)
+                    b.setTitleColor(.label, for: .normal)
+                    b.titleLabel?.font = .systemFont(ofSize: 18, weight: i == 0 ? .semibold : .regular)
+                    b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+                    b.addAction(UIAction { [weak self] _ in
+                        guard let self, i < self.candidates.count else { return }
+                        self.pick(self.candidates[i])
+                    }, for: .touchUpInside)
+                    candidateButtons.append(b)
+                    candidateStack.addArrangedSubview(b)
+                }
             }
-            for (i, c) in list.enumerated() {
-                let b = UIButton(type: .system)
-                b.setTitle(c.text, for: .normal)
-                b.setTitleColor(.label, for: .normal)
-                b.titleLabel?.font = .systemFont(ofSize: 18, weight: i == 0 ? .semibold : .regular)
-                b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-                b.addAction(UIAction { [weak self] _ in self?.pick(c) }, for: .touchUpInside)
-                candidateStack.addArrangedSubview(b)
+            let list = Array(candidates.prefix(candidateButtons.count))
+            pendingLabel.text = converter.display
+            pendingLabel.isHidden = !list.isEmpty
+            for (i, b) in candidateButtons.enumerated() {
+                if i < list.count {
+                    UIView.performWithoutAnimation {
+                        b.setTitle(list[i].text, for: .normal)
+                        b.layoutIfNeeded()
+                    }
+                    b.isHidden = false
+                } else {
+                    b.isHidden = true
+                }
             }
             candidateScroll.contentOffset = .zero
         } else {
@@ -267,6 +287,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     private func buildKeys() {
         keyArea.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        letterKeys = []
         for row in rows() {
             let stack = UIStackView()
             stack.axis = .horizontal
@@ -275,6 +296,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             for label in row {
                 let b = makeKey(label)
                 stack.addArrangedSubview(b)
+                if layer == .english, label.count == 1, label.first!.isLetter { letterKeys.append((button: b as UIButton, char: label.lowercased())) }
+                if label == "⇧" { shiftKey = b }
                 if label == "🌐" { b.isHidden = !needsInputModeSwitchKey }
                 switch label {
                 case "空白", "space":
@@ -295,8 +318,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
-    private func makeKey(_ label: String) -> UIButton {
-        let b = UIButton(type: .custom)
+    private func makeKey(_ label: String) -> KeyButton {
+        let b = KeyButton(type: .custom)
         b.setTitle(label, for: .normal)
         b.setTitleColor(.label, for: .normal)
         let special = Self.specialKeys.contains(label)
@@ -304,18 +327,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         var base: UIColor = special ? specialColor : keyColor
         if label == "🎤" { base = .systemBlue; b.setTitleColor(.white, for: .normal) }
         if label == "⇧" && shifted { base = keyColor }
+        b.baseColor = base
         b.backgroundColor = base
-        b.layer.cornerRadius = 6
-        b.layer.shadowColor = UIColor.black.cgColor
-        b.layer.shadowOpacity = 0.25
-        b.layer.shadowOffset = CGSize(width: 0, height: 1)
-        b.layer.shadowRadius = 0
         let pressed = pressedColor
-        b.addAction(UIAction { _ in
-            if label != "🎤" { b.backgroundColor = pressed }
+        b.addAction(UIAction { [weak self, weak b] _ in
+            if label != "🎤" { b?.backgroundColor = pressed }
             UIDevice.current.playInputClick()
+            self?.haptic.impactOccurred(intensity: 0.6)
+            self?.haptic.prepare()
         }, for: .touchDown)
-        b.addAction(UIAction { _ in b.backgroundColor = base }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        b.addAction(UIAction { [weak b] _ in b?.backgroundColor = b?.baseColor }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
 
         if label == "空白" || label == "space" {
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(spaceHeld(_:)))
@@ -332,9 +353,23 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         default:
             // characters fire on touch-down so typing feels instant
             let onRelease: Set<String> = ["🎤", "123", "ABC", "あ", "⇧", "空白", "space"]
-            b.addAction(UIAction { [weak self] _ in self?.tap(label) }, for: onRelease.contains(label) ? .touchUpInside : .touchDown)
+            b.addAction(UIAction { [weak self, weak b] _ in
+                self?.tap(b?.currentTitle ?? label)
+            }, for: onRelease.contains(label) ? .touchUpInside : .touchDown)
         }
         return b
+    }
+
+    /// Updates letter titles in place instead of rebuilding every key.
+    private func setShift(_ on: Bool) {
+        shifted = on
+        UIView.performWithoutAnimation {
+            for (b, c) in letterKeys { b.setTitle(on ? c.uppercased() : c, for: .normal) }
+        }
+        if let s = shiftKey {
+            s.baseColor = on ? keyColor : specialColor
+            s.backgroundColor = s.baseColor
+        }
     }
 
     private func tap(_ key: String) {
@@ -344,7 +379,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             layer = .symbols; buildKeys()
         case "ABC": commitRaw(); layer = .english; lettersLayer = .english; buildKeys()
         case "あ": layer = .japanese; lettersLayer = .japanese; buildKeys()
-        case "⇧": shifted.toggle(); buildKeys()
+        case "⇧": setShift(!shifted)
         case "🎤": beginVoice(kind: "0")
         case "空白", "space": space()
         case "改行": returnKey()
@@ -363,7 +398,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         } else {
             commitRaw()
             textDocumentProxy.insertText(s)
-            if shifted && layer == .english { shifted = false; buildKeys() }
+            if shifted && layer == .english { setShift(false) }
         }
     }
 
@@ -753,5 +788,32 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         b.backgroundColor = specialColor.withAlphaComponent(0.5)
         b.layer.cornerRadius = 14
         return b
+    }
+}
+
+
+/// A key whose shadow uses a cached path, so the GPU doesn't recompute it from the alpha mask every frame.
+final class KeyButton: UIButton {
+    var baseColor: UIColor?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 6
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.25
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 0
+        isExclusiveTouch = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var shadowBounds = CGRect.zero
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds != shadowBounds {
+            shadowBounds = bounds
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 6).cgPath
+        }
     }
 }

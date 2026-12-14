@@ -82,6 +82,12 @@ struct ContentView: View {
                         ForEach(locales, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .onChange(of: locale) { _, v in Store.d.set(v, forKey: Store.locale) }
+                    Toggle("高精度の音声認識（Appleのサーバーを使う）", isOn: Binding(
+                        get: { Store.d.bool(forKey: Store.serverRecognition) },
+                        set: { Store.d.set($0, forKey: Store.serverRecognition) }
+                    ))
+                    Text("オフ：iPhoneの中だけで文字にします（プライバシー重視）。オン：音声をAppleのサーバーで認識するので、漢字の間違いが減りますが、音声がAppleに送られます。")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Toggle("マイクを待機中にする", isOn: Binding(
                         get: { dictation.warm },
                         set: { $0 ? dictation.requestPermissions { ok in if ok { dictation.warmUp() } } : dictation.coolDown() }
