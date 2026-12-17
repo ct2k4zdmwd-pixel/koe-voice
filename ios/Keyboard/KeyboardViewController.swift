@@ -55,6 +55,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        DispatchQueue.global(qos: .background).async { Housekeeping.runIfDue() }
         let h = view.heightAnchor.constraint(equalToConstant: 292)
         h.priority = .init(999)
         h.isActive = true

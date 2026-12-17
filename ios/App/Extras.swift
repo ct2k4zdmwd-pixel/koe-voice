@@ -228,6 +228,7 @@ struct FileTranscribeView: View {
         status = "音声を取り出しています…"
         do {
             let audio = try await Self.extractAudio(from: picked)
+            defer { try? FileManager.default.removeItem(at: audio) }
             status = "文字起こし中…（長いファイルは時間がかかります）"
             transcript = try await Self.recognize(audio)
             status = "文字起こしが終わりました"

@@ -183,3 +183,31 @@ enum History {
         }
     }
 }
+
+
+/// Keeps Koe light: once a day, deletes leftovers nobody needs (temp files, web caches, old crash logs).
+/// The kana-kanji learning data, dictionary, settings, meeting notes and question history are never touched.
+enum Housekeeping {
+    private static let lastRunKey = "housekeepingLastRun"
+    private static let keep: Set<String> = ["azooKey"]
+
+    static func runIfDue() {
+        let d = UserDefaults.standard
+        let last = d.double(forKey: lastRunKey)
+        guard Date().timeIntervalSince1970 - last > 24 * 3600 else { return }
+        d.set(Date().timeIntervalSince1970, forKey: lastRunKey)
+        let fm = FileManager.default
+        var dirs = [fm.temporaryDirectory]
+        if let c = fm.urls(for: .cachesDirectory, in: .userDomainMask).first { dirs.append(c) }
+        for dir in dirs {
+            for item in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where !keep.contains(item.lastPathComponent) {
+                try? fm.removeItem(at: item)
+            }
+        }
+        URLCache.shared.removeAllCachedResponses()
+        // Old status values in the shared container (transcripts are already cleared after use).
+        if (Store.d.string(forKey: Store.status) ?? "idle") == "idle" {
+            for k in [Store.partial, Store.result, Store.errorMessage, Store.piiReason] { Store.d.removeObject(forKey: k) }
+        }
+    }
+}

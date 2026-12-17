@@ -4,12 +4,15 @@ import SwiftUI
 struct KoeApp: App {
     @StateObject private var dictation = Dictation.shared
     @StateObject private var router = AppRouter.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(dictation)
                 .onOpenURL { dictation.open(url: $0) }
+                .onChange(of: phase) { _, p in if p == .background { Housekeeping.runIfDue() } }
+                .task { Housekeeping.runIfDue() }
                 .sheet(item: $router.route) { r in
                     RecordSheet(meeting: r == .meeting).environmentObject(dictation)
                 }
