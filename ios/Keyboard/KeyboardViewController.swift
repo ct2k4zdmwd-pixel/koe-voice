@@ -13,9 +13,16 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     var enableInputClicksWhenVisible: Bool { true }
 
     // MARK: typing state
-    private enum Layer { case japanese, english, symbols }
-    private var layer: Layer = .japanese
-    private var lettersLayer: Layer = .japanese     // where the symbol layer returns to
+    private enum Layer { case flick, japanese, english, symbols }
+    /// Which kana layout the user prefers: 12-key flick (default) or romaji QWERTY.
+    private var kanaLayer: Layer = Store.d.string(forKey: "kanaLayout") == "romaji" ? .japanese : .flick {
+        didSet { Store.d.set(kanaLayer == .japanese ? "romaji" : "flick", forKey: "kanaLayout") }
+    }
+    private lazy var layer: Layer = kanaLayer
+    private lazy var lettersLayer: Layer = kanaLayer     // where the symbol layer returns to
+    /// Text of the current composition that is already in the document. Kana are inserted as real
+    /// text (not "marked text"), so they appear immediately in every app, including Notion.
+    private var shown = ""
     private var shifted = false
     private let converter = Converter()
     private var candidates: [Candidate] = []
@@ -148,8 +155,11 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         super.textDidChange(textInput)
         if isPrivateField != privateMode { applyPrivacy() }
         // the host app cleared the field (e.g. message sent): drop our composition
-        if converter.isComposing, (textDocumentProxy.documentContextBeforeInput ?? "").isEmpty,
-           (textDocumentProxy.documentContextAfterInput ?? "").isEmpty {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let cleared = before.isEmpty && (textDocumentProxy.documentContextAfterInput ?? "").isEmpty
+        // the host app cleared the field, or the cursor moved away from what we were composing
+        if converter.isComposing, cleared || (!before.isEmpty && !before.hasSuffix(shown)) {
+            shown = ""
             converter.reset()
             candidates = []
             renderTopBar()
@@ -270,7 +280,12 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return [chars("qwertyuiop"),
                     chars("asdfghjkl") + ["ー"],
                     ["、"] + chars("zxcvbnm") + ["。", "⌫"],
-                    ["🌐", "123", "ABC", "🎤", "空白", "改行"]]
+                    ["🌐", "123", "⇆", "ABC", "🎤", "空白", "改行"]]
+        case .flick:
+            return [["123", "あ", "か", "さ", "⌫"],
+                    ["ABC", "た", "な", "は", "空白"],
+                    ["ローマ字", "ま", "や", "ら", "🎤"],
+                    ["🌐", "゛゜小", "わ", "、。", "改行"]]
         case .english:
             let c = { (s: String) in chars(self.shifted ? s.uppercased() : s) }
             return [c("qwertyuiop"), c("asdfghjkl"),
@@ -280,15 +295,70 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             return [chars("1234567890"),
                     ["-", "/", ":", ";", "(", ")", "¥", "&", "@", "\""],
                     [".", ",", "?", "!", "'", "「", "」", "〜", "⌫"],
-                    ["🌐", lettersLayer == .japanese ? "あ" : "ABC", "🎤", "空白", "改行"]]
+                    ["🌐", lettersLayer == .english ? "ABC" : "あ", "🎤", "空白", "改行"]]
         }
     }
 
-    private static let specialKeys: Set<String> = ["🌐", "123", "ABC", "あ", "改行", "⇧", "⌫"]
+    private static let specialKeys: Set<String> = ["🌐", "123", "ABC", "あ", "改行", "⇧", "⌫", "⇆", "ローマ字", "゛゜小", "、。"]
+
+    /// Flick table: center, left, up, right, down.
+    private static let flickTable: [String: [String]] = [
+        "あ": ["あ", "い", "う", "え", "お"], "か": ["か", "き", "く", "け", "こ"],
+        "さ": ["さ", "し", "す", "せ", "そ"], "た": ["た", "ち", "つ", "て", "と"],
+        "な": ["な", "に", "ぬ", "ね", "の"], "は": ["は", "ひ", "ふ", "へ", "ほ"],
+        "ま": ["ま", "み", "む", "め", "も"], "や": ["や", "「", "ゆ", "」", "よ"],
+        "ら": ["ら", "り", "る", "れ", "ろ"], "わ": ["わ", "を", "ん", "ー", ""],
+        "、。": ["、", "。", "？", "！", "…"],
+    ]
+
+    /// ゛゜小 cycles the last kana through these forms.
+    private static let modifierCycles: [[Character]] = {
+        var c: [[Character]] = [["う", "ぅ", "ゔ"], ["つ", "っ", "づ"], ["は", "ば", "ぱ"], ["ひ", "び", "ぴ"],
+                                ["ふ", "ぶ", "ぷ"], ["へ", "べ", "ぺ"], ["ほ", "ぼ", "ぽ"]]
+        for pair in ["かが", "きぎ", "くぐ", "けげ", "こご", "さざ", "しじ", "すず", "せぜ", "そぞ",
+                     "ただ", "ちぢ", "てで", "とど", "あぁ", "いぃ", "えぇ", "おぉ", "やゃ", "ゆゅ", "よょ", "わゎ"] {
+            c.append(Array(pair))
+        }
+        return c
+    }()
+
+    private func buildFlickKeys() {
+        for row in rows() {
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.spacing = 6
+            stack.distribution = .fillEqually
+            for label in row {
+                if let table = Self.flickTable[label] {
+                    let k = FlickKeyButton(type: .custom)
+                    k.setTitle(label == "、。" ? "、。?!" : label, for: .normal)
+                    k.setTitleColor(.label, for: .normal)
+                    k.titleLabel?.font = .systemFont(ofSize: label == "、。" ? 17 : 22)
+                    k.baseColor = label == "、。" ? specialColor : keyColor
+                    k.backgroundColor = k.baseColor
+                    k.pressedColor = pressedColor
+                    k.choices = table
+                    k.onBegin = { [weak self] in
+                        UIDevice.current.playInputClick()
+                        self?.haptic.impactOccurred(intensity: 0.6)
+                        self?.haptic.prepare()
+                    }
+                    k.onFlick = { [weak self] ch in if !ch.isEmpty { self?.typeKana(ch) } }
+                    stack.addArrangedSubview(k)
+                } else {
+                    let b = makeKey(label)
+                    if label == "🌐" && !needsInputModeSwitchKey { b.alpha = 0; b.isUserInteractionEnabled = false }
+                    stack.addArrangedSubview(b)
+                }
+            }
+            keyArea.addArrangedSubview(stack)
+        }
+    }
 
     private func buildKeys() {
         keyArea.arrangedSubviews.forEach { $0.removeFromSuperview() }
         letterKeys = []
+        if layer == .flick { buildFlickKeys(); return }
         for row in rows() {
             let stack = UIStackView()
             stack.axis = .horizontal
@@ -353,7 +423,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             b.addAction(UIAction { [weak self] _ in self?.deleteTimer?.invalidate() }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
         default:
             // characters fire on touch-down so typing feels instant
-            let onRelease: Set<String> = ["🎤", "123", "ABC", "あ", "⇧", "空白", "space"]
+            let onRelease: Set<String> = ["🎤", "123", "ABC", "あ", "⇧", "空白", "space", "⇆", "ローマ字"]
             b.addAction(UIAction { [weak self, weak b] _ in
                 self?.tap(b?.currentTitle ?? label)
             }, for: onRelease.contains(label) ? .touchUpInside : .touchDown)
@@ -379,7 +449,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             if layer != .symbols { lettersLayer = layer }
             layer = .symbols; buildKeys()
         case "ABC": commitRaw(); layer = .english; lettersLayer = .english; buildKeys()
-        case "あ": layer = .japanese; lettersLayer = .japanese; buildKeys()
+        case "あ": layer = kanaLayer; lettersLayer = kanaLayer; buildKeys()
+        case "⇆": commitRaw(); kanaLayer = .flick; layer = .flick; lettersLayer = .flick; buildKeys()
+        case "ローマ字": commitRaw(); kanaLayer = .japanese; layer = .japanese; lettersLayer = .japanese; buildKeys()
+        case "゛゜小": cycleModifier()
         case "⇧": setShift(!shifted)
         case "🎤": beginVoice(kind: "0")
         case "空白", "space": space()
@@ -389,7 +462,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func type(_ s: String) {
-        if layer == .japanese {
+        if layer == .japanese || layer == .flick {
             switch s {
             case "、", "。": converter.composing.insertAtCursorPosition(s, inputStyle: .direct)
             case "ー": converter.composing.insertAtCursorPosition("-", inputStyle: .roman2kana)
@@ -401,6 +474,24 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             textDocumentProxy.insertText(s)
             if shifted && layer == .english { setShift(false) }
         }
+    }
+
+    private func typeKana(_ s: String) {
+        if "「」？！…".contains(s) && !converter.isComposing {
+            textDocumentProxy.insertText(s); return
+        }
+        converter.composing.insertAtCursorPosition(s, inputStyle: .direct)
+        updateComposition()
+    }
+
+    private func cycleModifier() {
+        guard converter.isComposing, let last = converter.display.last,
+              let cycle = Self.modifierCycles.first(where: { $0.contains(last) }),
+              let i = cycle.firstIndex(of: last) else { return }
+        let next = cycle[(i + 1) % cycle.count]
+        converter.composing.deleteBackwardFromCursorPosition(count: 1)
+        converter.composing.insertAtCursorPosition(String(next), inputStyle: .direct)
+        updateComposition()
     }
 
     private var holdToTalk = false
@@ -455,8 +546,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: composition
 
     private func updateComposition() {
-        let text = converter.display
-        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
+        replaceShown(with: converter.display)
         renderTopBar()
         converter.requestCandidates { [weak self] list in
             self?.candidates = list
@@ -481,13 +571,21 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     }
 
     private func commitText(_ text: String) {
-        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
-        textDocumentProxy.unmarkText()
+        replaceShown(with: text)
+        shown = ""
     }
 
     private func clearMarked() {
-        textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-        textDocumentProxy.unmarkText()
+        replaceShown(with: "")
+    }
+
+    /// Changes the composition text in the document by deleting and inserting only what differs.
+    private func replaceShown(with text: String) {
+        let common = zip(shown, text).prefix { $0 == $1 }.count
+        for _ in 0..<(shown.count - common) { textDocumentProxy.deleteBackward() }
+        let add = String(text.dropFirst(common))
+        if !add.isEmpty { textDocumentProxy.insertText(add) }
+        shown = text
     }
 
     // MARK: voice overlay
@@ -816,5 +914,66 @@ final class KeyButton: UIButton {
             shadowBounds = bounds
             layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 6).cgPath
         }
+    }
+}
+
+
+/// A 12-key flick key: tap for the center kana, flick left / up / right / down for the others.
+/// A small bubble above the key shows which kana will be typed.
+final class FlickKeyButton: KeyButton {
+    var choices: [String] = []
+    var pressedColor: UIColor?
+    var onBegin: (() -> Void)?
+    var onFlick: ((String) -> Void)?
+    private var start = CGPoint.zero
+    private var index = 0
+    private let bubble = UILabel()
+
+    private func direction(_ p: CGPoint) -> Int {
+        let dx = p.x - start.x, dy = p.y - start.y
+        guard hypot(dx, dy) > 18 else { return 0 }
+        if abs(dx) > abs(dy) { return dx < 0 ? 1 : 3 }
+        return dy < 0 ? 2 : 4
+    }
+
+    private func showBubble() {
+        let text = index < choices.count ? choices[index] : ""
+        guard index != 0, !text.isEmpty else { bubble.removeFromSuperview(); return }
+        bubble.text = text
+        bubble.font = .systemFont(ofSize: 26, weight: .medium)
+        bubble.textAlignment = .center
+        bubble.backgroundColor = .systemBlue
+        bubble.textColor = .white
+        bubble.layer.cornerRadius = 8
+        bubble.layer.masksToBounds = true
+        let w = max(bounds.width, 44)
+        bubble.frame = CGRect(x: (bounds.width - w) / 2, y: -bounds.height - 4, width: w, height: bounds.height)
+        if bubble.superview == nil { addSubview(bubble) }
+        clipsToBounds = false
+        superview?.superview?.clipsToBounds = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        start = touches.first?.location(in: self) ?? .zero
+        index = 0
+        backgroundColor = pressedColor
+        onBegin?()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let p = touches.first?.location(in: self) else { return }
+        let d = direction(p)
+        if d != index { index = d; showBubble() }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        backgroundColor = baseColor
+        bubble.removeFromSuperview()
+        if index < choices.count { onFlick?(choices[index]) }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        backgroundColor = baseColor
+        bubble.removeFromSuperview()
     }
 }
