@@ -892,7 +892,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
 
 /// A key whose shadow uses a cached path, so the GPU doesn't recompute it from the alpha mask every frame.
-final class KeyButton: UIButton {
+class KeyButton: UIButton {
     var baseColor: UIColor?
 
     override init(frame: CGRect) {
