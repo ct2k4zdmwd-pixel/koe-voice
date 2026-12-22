@@ -413,6 +413,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(spaceHeld(_:)))
             hold.minimumPressDuration = 0.45
             b.addGestureRecognizer(hold)
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(spaceDragged(_:)))
+            drag.cancelsTouchesInView = false
+            b.addGestureRecognizer(drag)
+            hold.require(toFail: drag)
         }
 
         switch label {
@@ -514,7 +518,32 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         }
     }
 
+    private var spaceDragging = false
+    private var dragAnchor: CGFloat = 0
+
+    /// Slide along the space bar to move the cursor, like the stock keyboard.
+    @objc private func spaceDragged(_ g: UIPanGestureRecognizer) {
+        let x = g.translation(in: g.view).x
+        switch g.state {
+        case .began:
+            spaceDragging = true
+            dragAnchor = 0
+            commitRaw()
+        case .changed:
+            let step: CGFloat = 9
+            let n = Int((x - dragAnchor) / step)
+            if n != 0 {
+                textDocumentProxy.adjustTextPosition(byCharacterOffset: n)
+                dragAnchor += CGFloat(n) * step
+                UISelectionFeedbackGenerator().selectionChanged()
+            }
+        default:
+            DispatchQueue.main.async { self.spaceDragging = false }
+        }
+    }
+
     private func space() {
+        guard !spaceDragging else { return }
         if converter.isComposing {
             if let first = candidates.first { pick(first) } else { commitRaw() }
         } else {
