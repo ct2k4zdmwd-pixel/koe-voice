@@ -16,12 +16,21 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15-intel
-    env:
-      # iOS 26 SDK: needed for the on-device model (FoundationModels).
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    # Mac runners are often unavailable, so ask for several kinds; the first to finish publishes.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      # iOS 26 SDK: needed for the on-device model (FoundationModels).
+      - name: Pick the newest Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$X"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -50,13 +59,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Koe-ipa
+          name: Koe-ipa-${{ matrix.os }}
           path: ios/out/Koe.ipa
 
       - name: Publish to the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view latest --json body -q .body 2>/dev/null | grep -q "${GITHUB_SHA::7}"; then echo "already published"; exit 0; fi
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest ios/out/Koe.ipa --title "Koe (最新版)" \
             --notes "Windows の Sideloadly で iPhone に入れる Koe.ipa です。ビルド: ${GITHUB_SHA::7}"
