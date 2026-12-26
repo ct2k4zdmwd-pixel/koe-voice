@@ -161,7 +161,14 @@ enum Store {
         set { d.set(newValue.rawValue, forKey: mode) }  // stores the id
     }
 
-    static var modelID: String { d.string(forKey: model) ?? "claude-haiku-5-5" }
+    static var modelID: String {
+        switch d.string(forKey: model) {
+        case "claude-opus-5-5": return "claude-opus-5-6"        // picked before the 5.6 models came out
+        case "claude-sonnet-5-5": return "claude-sonnet-5-6"
+        case let id?: return id
+        case nil: return "claude-haiku-5-5"
+        }
+    }
     static var localeID: String { d.string(forKey: locale) ?? "ja-JP" }
 
     static var autoSwitchInPrivateFields: Bool {
@@ -179,6 +186,19 @@ enum Engine: CaseIterable {
     case onDevice, gemini, claude
 
     static let onDeviceID = "apple-on-device"
+
+    static let models: [(id: String, label: String)] = [
+        (onDeviceID, "iPhone内蔵AI（無料）"),
+        ("gemini-3.8-flash", "Gemini 3.8 Flash（無料枠）"),
+        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite（無料枠・速い）"),
+        ("claude-haiku-5-5", "Claude Haiku 5.5（最速・最安）"),
+        ("claude-sonnet-5-6", "Claude Sonnet 5.6（バランス）"),
+        ("claude-opus-5-6", "Claude Opus 5.6（高品質）"),
+    ]
+
+    static func engine(of id: String) -> Engine {
+        id == onDeviceID ? .onDevice : id.hasPrefix("gemini") ? .gemini : .claude
+    }
     private static let readyKey = "onDeviceReady"
     private static let claudeModelKey = "claudeModel"    // the model to go back to
     private static let geminiModelKey = "geminiModel"
@@ -192,9 +212,8 @@ enum Engine: CaseIterable {
     private static func has(_ key: String) -> Bool { !(Store.d.string(forKey: key) ?? "").isEmpty }
 
     static var current: Engine {
-        let id = Store.modelID
-        if id == onDeviceID { return .onDevice }
-        if id.hasPrefix("gemini") { return .gemini }
+        let picked = engine(of: Store.modelID)
+        if picked != .claude { return picked }
         // Claude is the default, but without its key use whichever other AI is ready.
         if !has(Store.apiKey) { return [Engine.onDevice, .gemini].first { $0.isReady } ?? .claude }
         return .claude
@@ -212,7 +231,10 @@ enum Engine: CaseIterable {
         switch self {
         case .onDevice: return "📱 内蔵AI"
         case .gemini: return "🔷 Gemini"
-        case .claude: return "✨ Claude"
+        case .claude:
+            // Name the model, since price and quality differ a lot between them.
+            let name = ["haiku", "sonnet", "opus"].first { selectedModel.contains($0) } ?? "claude"
+            return "✨ " + name.capitalized
         }
     }
 

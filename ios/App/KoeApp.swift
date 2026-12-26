@@ -40,14 +40,6 @@ struct ContentView: View {
     @State private var replacements = Store.d.string(forKey: Replacements.key) ?? ""
     @State private var ownInfo = UserDefaults.standard.string(forKey: PII.ownInfoKey) ?? ""
 
-    private let models = [
-        (Engine.onDeviceID, "iPhone内蔵AI（無料）"),
-        ("gemini-3.8-flash", "Gemini 3.8 Flash（無料枠）"),
-        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite（無料枠・速い）"),
-        ("claude-opus-5-5", "Opus 5.5（高品質）"),
-        ("claude-sonnet-5-5", "Sonnet 5.5（バランス）"),
-        ("claude-haiku-5-5", "Haiku 5.5（最速・最安）"),
-    ]
     private let locales = [
         ("ja-JP", "日本語"), ("en-US", "English"), ("zh-CN", "中文"),
         ("ko-KR", "한국어"), ("es-ES", "Español"), ("fr-FR", "Français"),
@@ -95,7 +87,7 @@ struct ContentView: View {
                             if Store.d.string(forKey: Store.model) == nil { model = Engine.current.selectedModel }
                         }
                     Picker("モデル", selection: $model) {
-                        ForEach(models, id: \.0) { Text($0.1).tag($0.0) }
+                        ForEach(Engine.models, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     .onChange(of: model) { _, v in Engine.select(v) }
                     if model == Engine.onDeviceID {

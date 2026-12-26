@@ -192,6 +192,9 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             ])
         }
         engineChip.addAction(UIAction { [weak self] _ in self?.switchEngine() }, for: .touchUpInside)
+        engineChip.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.modelActions() ?? [])
+        }])
         toolStack.addArrangedSubview(engineChip)
         let ask = chip("💬 質問")
         ask.addAction(UIAction { [weak self] _ in self?.beginVoice(kind: "2") }, for: .touchUpInside)
@@ -219,6 +222,17 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         Engine.select(next.selectedModel)
         haptic.impactOccurred()
         renderTopBar()
+    }
+
+    /// Long press on the AI button: pick an exact model among the AIs that are ready.
+    private func modelActions() -> [UIAction] {
+        let current = Engine.current.selectedModel
+        return Engine.models.filter { Engine.engine(of: $0.id).isReady }.map { m in
+            UIAction(title: m.label, state: m.id == current ? .on : .off) { [weak self] _ in
+                Engine.select(m.id)
+                self?.renderTopBar()
+            }
+        }
     }
 
     /// Mode chips (built-in + the user's custom modes). Rebuilt when the keyboard appears.
