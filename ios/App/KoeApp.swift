@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
     @State private var history: [HistoryItem] = History.load()
     @State private var customModes: [Mode] = Mode.custom
+    @State private var orderedModes: [Mode] = Mode.allCases
     @State private var newModeName = ""
     @State private var newModeInstruction = ""
     @State private var replacements = Store.d.string(forKey: Replacements.key) ?? ""
@@ -99,6 +100,18 @@ struct ContentView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 
+                Section("モードの並び順（長押ししてドラッグ）") {
+                    ForEach(orderedModes) { m in
+                        Label(m.isCustom ? "⭐️ " + m.label : m.label, systemImage: "line.3.horizontal")
+                    }
+                    .onMove { from, to in
+                        orderedModes.move(fromOffsets: from, toOffset: to)
+                        Mode.saveOrder(orderedModes)
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    }
+                    Text("キーボード上部のモードがこの順に並びます。").font(.footnote).foregroundStyle(.secondary)
+                }
+
                 Section("自分専用のモード") {
                     ForEach(customModes) { m in
                         VStack(alignment: .leading, spacing: 2) {
@@ -109,6 +122,7 @@ struct ContentView: View {
                     .onDelete { idx in
                         customModes.remove(atOffsets: idx)
                         Mode.custom = customModes
+                        orderedModes = Mode.allCases
                     }
                     TextField("モード名（例：議事録）", text: $newModeName)
                     TextField("AIへの指示（例：日付・参加者・決定事項・宿題に分けてまとめて）", text: $newModeInstruction, axis: .vertical)
@@ -119,6 +133,7 @@ struct ContentView: View {
                         guard !name.isEmpty, !inst.isEmpty else { return }
                         customModes.append(Mode(rawValue: "custom-" + UUID().uuidString, label: name, instruction: inst))
                         Mode.custom = customModes
+                        orderedModes = Mode.allCases
                         newModeName = ""; newModeInstruction = ""
                     }
                     .disabled(newModeName.isEmpty || newModeInstruction.isEmpty)
@@ -163,6 +178,10 @@ struct ContentView: View {
                             Text(item.raw).font(.subheadline).bold()
                             Text(item.text).textSelection(.enabled)
                         }
+                    }
+                    .onDelete { idx in
+                        history.remove(atOffsets: idx)
+                        History.save(history)
                     }
                 }
             }

@@ -100,7 +100,20 @@ struct Mode: Codable, Hashable, Identifiable {
         }
     }
 
-    static var allCases: [Mode] { builtIn + custom }
+    /// All modes in the order the user arranged (drag to reorder in the Koe app).
+    static var allCases: [Mode] {
+        let all = builtIn + custom
+        let order = AppGroup.defaults.stringArray(forKey: "modeOrder") ?? []
+        guard !order.isEmpty else { return all }
+        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        return all.enumerated().sorted { a, b in
+            (rank[a.element.rawValue] ?? order.count + a.offset) < (rank[b.element.rawValue] ?? order.count + b.offset)
+        }.map(\.element)
+    }
+
+    static func saveOrder(_ modes: [Mode]) {
+        AppGroup.defaults.set(modes.map(\.rawValue), forKey: "modeOrder")
+    }
 
     init(rawValue: String, label: String, instruction: String) {
         self.rawValue = rawValue
@@ -174,6 +187,9 @@ enum History {
         let asks = all.filter { $0.mode == "ask" }
         if asks.count != all.count, let d = try? JSONEncoder().encode(asks) { Store.d.set(d, forKey: Store.history) }
         return asks
+    }
+    static func save(_ items: [HistoryItem]) {
+        if let data = try? JSONEncoder().encode(items) { Store.d.set(data, forKey: Store.history) }
     }
     static func add(_ item: HistoryItem) {
         var all = load()
