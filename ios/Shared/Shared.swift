@@ -144,6 +144,7 @@ enum Store {
     static let partial = "partial"          // live transcript
     static let result = "result"            // final text
     static let errorMessage = "error"
+    static let notice = "notice"            // shown once after inserting (e.g. the built-in AI failed)
     static let piiReason = "piiReason"      // what personal info was found (status "pii")
     static let lastResult = "lastResult"    // last text inserted, used by speak-to-edit
     static let askContext = "askContext"    // selected or nearby text sent with an Ask question

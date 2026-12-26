@@ -827,6 +827,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             textDocumentProxy.insertText(text)
             Store.d.set(text, forKey: Store.lastResult)
             voice = .idle
+            if let notice = Store.d.string(forKey: Store.notice) {
+                Store.d.removeObject(forKey: Store.notice)
+                flash(notice)
+            }
         case "pii":
             guard !showingPII else { return }
             showingPII = true

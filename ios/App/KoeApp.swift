@@ -23,7 +23,7 @@ struct KoeApp: App {
 struct ContentView: View {
     @EnvironmentObject var dictation: Dictation
     @State private var apiKey = Store.d.string(forKey: Store.apiKey) ?? ""
-    @State private var model = Store.modelID
+    @State private var model = Engine.isLocal ? Engine.onDeviceID : Store.modelID
     @State private var locale = Store.localeID
     @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
     @State private var history: [HistoryItem] = History.load()
@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var ownInfo = UserDefaults.standard.string(forKey: PII.ownInfoKey) ?? ""
 
     private let models = [
+        (Engine.onDeviceID, "iPhone内蔵AI（無料）"),
         ("claude-opus-5-5", "Opus 5.5（高品質）"),
         ("claude-sonnet-5-5", "Sonnet 5.5（バランス）"),
         ("claude-haiku-5-5", "Haiku 5.5（最速・最安）"),
@@ -66,7 +67,7 @@ struct ContentView: View {
                 }
 
                 Section("はじめに") {
-                    Text("1. 下にAPIキーを入れる\n2. 設定アプリ → 一般 → キーボード → キーボード → 新しいキーボードを追加 → Koe\n3. 追加したKoeをタップして「フルアクセスを許可」をオン\n4. 入力欄で🌐を長押ししてKoeに切り替え、🎤を押す")
+                    Text("1. 下の「AI」でモデルを選ぶ（iPhone内蔵AIは無料、ClaudeはAPIキーが必要）\n2. 設定アプリ → 一般 → キーボード → キーボード → 新しいキーボードを追加 → Koe\n3. 追加したKoeをタップして「フルアクセスを許可」をオン\n4. 入力欄で🌐を長押ししてKoeに切り替え、🎤を押す")
                         .font(.subheadline)
                     Button("マイクと音声認識を許可する") { dictation.requestPermissions { _ in } }
                 }
@@ -74,11 +75,20 @@ struct ContentView: View {
                 Section("AI") {
                     SecureField("Anthropic APIキー（sk-ant-…）", text: $apiKey)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .onChange(of: apiKey) { _, v in Store.d.set(v.trimmingCharacters(in: .whitespaces), forKey: Store.apiKey) }
+                        .onChange(of: apiKey) { _, v in
+                            Store.d.set(v.trimmingCharacters(in: .whitespaces), forKey: Store.apiKey)
+                            // Until a model is picked, entering a key switches from the built-in AI to Claude.
+                            if Store.d.string(forKey: Store.model) == nil { model = Engine.isLocal ? Engine.onDeviceID : Store.modelID }
+                        }
                     Picker("モデル", selection: $model) {
                         ForEach(models, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .onChange(of: model) { _, v in Store.d.set(v, forKey: Store.model) }
+                    if model == Engine.onDeviceID {
+                        Text(OnDevice.unavailableReason.map { "⚠️ " + $0 }
+                             ?? "無料です。APIキーはいりません。文章はiPhoneの外に出ません。Claudeより整文の質は落ち、💬質問ではWeb検索ができません。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("音声") {

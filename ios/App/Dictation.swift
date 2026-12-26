@@ -271,7 +271,8 @@ final class Dictation: ObservableObject {
             var checked = raw
             if kind == "2" { checked += "\n" + (Store.d.string(forKey: Store.askContext) ?? "") }
             if kind == "1" { checked += "\n" + (Store.d.string(forKey: Store.lastResult) ?? "") }
-            let hits = PII.detect(checked)
+            // The built-in AI never sends anything out, so there is nothing to warn about.
+            let hits = Engine.isLocal ? [] : PII.detect(checked)
             if !hits.isEmpty {
                 self.pendingRaw = raw
                 Store.d.set(raw, forKey: Store.result)
@@ -310,7 +311,16 @@ final class Dictation: ObservableObject {
             } else if kind == "3" {
                 text = Replacements.apply(try await Claude.meetingNotes(transcript: raw))
             } else {
-                text = Replacements.apply(try await Claude.polish(raw: raw, mode: mode))
+                var polished = raw
+                do {
+                    polished = try await Claude.polish(raw: raw, mode: mode)
+                } catch where Engine.isLocal {
+                    // Don't lose what was said: insert it as is and say why.
+                    if session == self.sessionID {
+                        Store.d.set("整文せずに入れました。\(error.localizedDescription)", forKey: Store.notice)
+                    }
+                }
+                text = Replacements.apply(polished)
             }
             guard session == self.sessionID else { return }
             if session.hasPrefix("app-") {

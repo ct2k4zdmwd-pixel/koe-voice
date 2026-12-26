@@ -240,7 +240,7 @@ struct FileTranscribeView: View {
 
     private func polish(force: Bool) async {
         guard mode.rawValue != "none", !transcript.isEmpty else { return }
-        if !force {
+        if !force, !Engine.isLocal {
             let hits = PII.detect(transcript)
             if !hits.isEmpty { piiReason = hits.joined(separator: "・"); return }
         }
