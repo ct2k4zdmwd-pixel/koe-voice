@@ -28,7 +28,8 @@ struct KoeApp: App {
 struct ContentView: View {
     @EnvironmentObject var dictation: Dictation
     @State private var apiKey = Store.d.string(forKey: Store.apiKey) ?? ""
-    @State private var model = Engine.isLocal ? Engine.onDeviceID : Store.modelID
+    @State private var geminiKey = Store.d.string(forKey: Store.geminiKey) ?? ""
+    @State private var model = Engine.current.selectedModel
     @State private var locale = Store.localeID
     @State private var dictionary = Store.d.string(forKey: Store.dictionary) ?? ""
     @State private var history: [HistoryItem] = History.load()
@@ -41,6 +42,8 @@ struct ContentView: View {
 
     private let models = [
         (Engine.onDeviceID, "iPhone内蔵AI（無料）"),
+        ("gemini-3.8-flash", "Gemini 3.8 Flash（無料枠）"),
+        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite（無料枠・速い）"),
         ("claude-opus-5-5", "Opus 5.5（高品質）"),
         ("claude-sonnet-5-5", "Sonnet 5.5（バランス）"),
         ("claude-haiku-5-5", "Haiku 5.5（最速・最安）"),
@@ -72,7 +75,7 @@ struct ContentView: View {
                 }
 
                 Section("はじめに") {
-                    Text("1. 下の「AI」でモデルを選ぶ（iPhone内蔵AIは無料、ClaudeはAPIキーが必要）\n2. 設定アプリ → 一般 → キーボード → キーボード → 新しいキーボードを追加 → Koe\n3. 追加したKoeをタップして「フルアクセスを許可」をオン\n4. 入力欄で🌐を長押ししてKoeに切り替え、🎤を押す")
+                    Text("1. 下の「AI」でモデルを選ぶ（iPhone内蔵AIはすぐ使える、GeminiとClaudeはAPIキーが必要）\n2. 設定アプリ → 一般 → キーボード → キーボード → 新しいキーボードを追加 → Koe\n3. 追加したKoeをタップして「フルアクセスを許可」をオン\n4. 入力欄で🌐を長押ししてKoeに切り替え、🎤を押す")
                         .font(.subheadline)
                     Button("マイクと音声認識を許可する") { dictation.requestPermissions { _ in } }
                 }
@@ -83,7 +86,13 @@ struct ContentView: View {
                         .onChange(of: apiKey) { _, v in
                             Store.d.set(v.trimmingCharacters(in: .whitespaces), forKey: Store.apiKey)
                             // Until a model is picked, entering a key switches from the built-in AI to Claude.
-                            if Store.d.string(forKey: Store.model) == nil { model = Engine.isLocal ? Engine.onDeviceID : Store.modelID }
+                            if Store.d.string(forKey: Store.model) == nil { model = Engine.current.selectedModel }
+                        }
+                    SecureField("Gemini APIキー（使う場合だけ）", text: $geminiKey)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: geminiKey) { _, v in
+                            Store.d.set(v.trimmingCharacters(in: .whitespaces), forKey: Store.geminiKey)
+                            if Store.d.string(forKey: Store.model) == nil { model = Engine.current.selectedModel }
                         }
                     Picker("モデル", selection: $model) {
                         ForEach(models, id: \.0) { Text($0.1).tag($0.0) }
@@ -92,6 +101,10 @@ struct ContentView: View {
                     if model == Engine.onDeviceID {
                         Text(OnDevice.unavailableReason.map { "⚠️ " + $0 }
                              ?? "無料です。APIキーはいりません。文章はiPhoneの外に出ません。Claudeより整文の質は落ち、💬質問ではWeb検索ができません。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if model.hasPrefix("gemini") {
+                        Text("⚠️ 無料枠では、送った文章がGoogleの製品改善に使われ、人が読むこともあります。個人情報や秘密の話には使わないでください。💬質問ではWeb検索ができません。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -204,7 +217,7 @@ struct ContentView: View {
             .onAppear { history = History.load() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 // The keyboard may have switched the AI meanwhile.
-                model = Engine.isLocal ? Engine.onDeviceID : Store.modelID
+                model = Engine.current.selectedModel
             }
             .onReceive(dictation.$status) { _ in history = History.load() }
         }

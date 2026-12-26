@@ -70,8 +70,11 @@ enum Claude {
     static func ask(question: String, context: String) async throws -> String {
         var prompt = "【質問（音声認識結果）】\(question)"
         if !context.isEmpty { prompt += "\n\n【入力欄で選択中または直前の文章】\n\(context)" }
-        if Engine.isLocal {
-            return try await OnDevice.respond(system: "質問に、質問と同じ言語で、前置きなしで簡潔に答えてください。文章が添えられていれば、その文章について答えてください。最新の情報や確かでないことは、分からないと答えてください。", prompt: prompt)
+        if Engine.current != .claude {
+            // No web search here (the built-in AI and Gemini's free tier don't have it).
+            let system = "質問に、質問と同じ言語で、前置きなしで簡潔に答えてください。文章が添えられていれば、その文章について答えてください。最新の情報や確かでないことは、分からないと答えてください。"
+            if Engine.isLocal { return try await OnDevice.respond(system: system, prompt: prompt) }
+            return try await Gemini.send(prompt, system: system, maxTokens: 4000)
         }
         let system = """
         あなたは音声入力キーボードに組み込まれたAIアシスタントです。ユーザーが話した質問（音声認識結果、誤認識を含むことがある）に答えます。
@@ -84,8 +87,9 @@ enum Claude {
     }
 
     private static func send(_ userText: String, system: String? = nil, tools: [[String: Any]]? = nil, maxTokens: Int = 4000) async throws -> String {
+        if Engine.current == .gemini { return try await Gemini.send(userText, system: system ?? systemPrompt(), maxTokens: maxTokens) }
         guard let key = Store.d.string(forKey: Store.apiKey), !key.isEmpty else {
-            throw APIError(message: "Koeアプリの設定でAPIキーを入れるか、モデルを「iPhone内蔵AI」にしてください")
+            throw APIError(message: "Koeアプリの設定でAPIキーを入れるか、別のAIを選んでください")
         }
         let model = Store.modelID
         var body: [String: Any] = [

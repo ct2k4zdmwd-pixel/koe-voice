@@ -132,6 +132,7 @@ struct Mode: Codable, Hashable, Identifiable {
 enum Store {
     // settings
     static let apiKey = "apiKey"
+    static let geminiKey = "geminiKey"
     static let model = "model"
     static let locale = "locale"
     static let dictionary = "dictionary"
@@ -172,12 +173,15 @@ enum Store {
     }
 }
 
-/// Which AI turns speech into text: Claude (needs an API key) or the iPhone's own model (free, nothing leaves the phone).
+/// Which AI turns speech into text: the iPhone's own model (free, nothing leaves the phone), Gemini or Claude (API keys).
 /// Shared, because the keyboard can switch it too.
-enum Engine {
+enum Engine: CaseIterable {
+    case onDevice, gemini, claude
+
     static let onDeviceID = "apple-on-device"
     private static let readyKey = "onDeviceReady"
-    private static let claudeKey = "claudeModel"    // the Claude model to go back to
+    private static let claudeModelKey = "claudeModel"    // the model to go back to
+    private static let geminiModelKey = "geminiModel"
 
     /// Written by the app, which can ask the system whether the built-in model is usable.
     static var onDeviceReady: Bool {
@@ -185,17 +189,58 @@ enum Engine {
         set { Store.d.set(newValue, forKey: readyKey) }
     }
 
-    static var hasKey: Bool { !(Store.d.string(forKey: Store.apiKey) ?? "").isEmpty }
+    private static func has(_ key: String) -> Bool { !(Store.d.string(forKey: key) ?? "").isEmpty }
 
-    /// True when the text stays on the iPhone. Without an API key the built-in model is used if there is one.
-    static var isLocal: Bool { Store.modelID == onDeviceID || (!hasKey && onDeviceReady) }
+    static var current: Engine {
+        let id = Store.modelID
+        if id == onDeviceID { return .onDevice }
+        if id.hasPrefix("gemini") { return .gemini }
+        // Claude is the default, but without its key use whichever other AI is ready.
+        if !has(Store.apiKey) { return [Engine.onDevice, .gemini].first { $0.isReady } ?? .claude }
+        return .claude
+    }
+
+    var isReady: Bool {
+        switch self {
+        case .onDevice: return Engine.onDeviceReady
+        case .gemini: return Engine.has(Store.geminiKey)
+        case .claude: return Engine.has(Store.apiKey)
+        }
+    }
+
+    var chipTitle: String {
+        switch self {
+        case .onDevice: return "📱 内蔵AI"
+        case .gemini: return "🔷 Gemini"
+        case .claude: return "✨ Claude"
+        }
+    }
+
+    /// The model id this AI uses now.
+    var selectedModel: String {
+        switch self {
+        case .onDevice: return Engine.onDeviceID
+        case .gemini: return Engine.geminiModel
+        case .claude: return Store.d.string(forKey: Engine.claudeModelKey) ?? (Store.modelID.hasPrefix("claude") ? Store.modelID : "claude-haiku-5-5")
+        }
+    }
+
+    static var geminiModel: String { Store.d.string(forKey: geminiModelKey) ?? "gemini-3.8-flash" }
+
+    /// True when the text stays on the iPhone.
+    static var isLocal: Bool { current == .onDevice }
 
     static func select(_ id: String) {
         Store.d.set(id, forKey: Store.model)
-        if id != onDeviceID { Store.d.set(id, forKey: claudeKey) }
+        if id.hasPrefix("claude") { Store.d.set(id, forKey: claudeModelKey) }
+        if id.hasPrefix("gemini") { Store.d.set(id, forKey: geminiModelKey) }
     }
 
-    static func useClaude() { select(Store.d.string(forKey: claudeKey) ?? "claude-haiku-5-5") }
+    /// The next AI that is ready to use, or nil when there is no other.
+    static var next: Engine? {
+        let all = allCases, i = all.firstIndex(of: current)!
+        return (1..<all.count).map { all[(i + $0) % all.count] }.first { $0.isReady }
+    }
 }
 
 struct HistoryItem: Codable, Identifiable {

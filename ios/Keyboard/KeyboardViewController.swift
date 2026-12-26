@@ -191,7 +191,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
             ])
         }
-        engineChip.addAction(UIAction { [weak self] _ in self?.toggleEngine() }, for: .touchUpInside)
+        engineChip.addAction(UIAction { [weak self] _ in self?.switchEngine() }, for: .touchUpInside)
         toolStack.addArrangedSubview(engineChip)
         let ask = chip("💬 質問")
         ask.addAction(UIAction { [weak self] _ in self?.beginVoice(kind: "2") }, for: .touchUpInside)
@@ -210,15 +210,13 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         rebuildModeChips()
     }
 
-    /// Switches between the iPhone's built-in AI (free) and Claude.
-    private func toggleEngine() {
-        if Engine.isLocal {
-            guard Engine.hasKey else { flash("Claudeを使うには、KoeアプリにAPIキーを入れてください"); return }
-            Engine.useClaude()
-        } else {
-            guard Engine.onDeviceReady else { flash("このiPhoneでは内蔵AIを使えません。Koeアプリを一度開くと、もう一度確認します"); return }
-            Engine.select(Engine.onDeviceID)
+    /// Moves to the next AI that is ready: built-in, Gemini, Claude.
+    private func switchEngine() {
+        guard let next = Engine.next else {
+            flash("ほかのAIはまだ使えません。Koeアプリの「AI」で準備できます")
+            return
         }
+        Engine.select(next.selectedModel)
         haptic.impactOccurred()
         renderTopBar()
     }
@@ -279,7 +277,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             candidateScroll.contentOffset = .zero
         } else {
             UIView.performWithoutAnimation {
-                engineChip.setTitle(Engine.isLocal ? "📱 内蔵AI" : "✨ Claude", for: .normal)
+                engineChip.setTitle(Engine.current.chipTitle, for: .normal)
                 engineChip.layoutIfNeeded()
             }
             let current = Store.currentMode

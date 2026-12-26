@@ -314,7 +314,7 @@ final class Dictation: ObservableObject {
                 var polished = raw
                 do {
                     polished = try await Claude.polish(raw: raw, mode: mode)
-                } catch where Engine.isLocal {
+                } catch where Engine.current != .claude {
                     // Don't lose what was said: insert it as is and say why.
                     if session == self.sessionID {
                         Store.d.set("整文せずに入れました。\(error.localizedDescription)", forKey: Store.notice)
