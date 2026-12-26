@@ -3,18 +3,6 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Which AI turns speech into text: Claude (needs an API key) or the iPhone's own model (free, nothing leaves the phone).
-enum Engine {
-    static let onDeviceID = "apple-on-device"
-
-    /// True when the text stays on the iPhone. Without an API key the built-in model is used if there is one.
-    static var isLocal: Bool {
-        if Store.modelID == onDeviceID { return true }
-        let key = Store.d.string(forKey: Store.apiKey) ?? ""
-        return key.isEmpty && OnDevice.unavailableReason == nil
-    }
-}
-
 /// Apple Intelligence's on-device model (iPhone 15 Pro or later, iOS 26 or later).
 enum OnDevice {
     /// nil when the model can be used now.

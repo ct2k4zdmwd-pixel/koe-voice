@@ -172,6 +172,32 @@ enum Store {
     }
 }
 
+/// Which AI turns speech into text: Claude (needs an API key) or the iPhone's own model (free, nothing leaves the phone).
+/// Shared, because the keyboard can switch it too.
+enum Engine {
+    static let onDeviceID = "apple-on-device"
+    private static let readyKey = "onDeviceReady"
+    private static let claudeKey = "claudeModel"    // the Claude model to go back to
+
+    /// Written by the app, which can ask the system whether the built-in model is usable.
+    static var onDeviceReady: Bool {
+        get { Store.d.bool(forKey: readyKey) }
+        set { Store.d.set(newValue, forKey: readyKey) }
+    }
+
+    static var hasKey: Bool { !(Store.d.string(forKey: Store.apiKey) ?? "").isEmpty }
+
+    /// True when the text stays on the iPhone. Without an API key the built-in model is used if there is one.
+    static var isLocal: Bool { Store.modelID == onDeviceID || (!hasKey && onDeviceReady) }
+
+    static func select(_ id: String) {
+        Store.d.set(id, forKey: Store.model)
+        if id != onDeviceID { Store.d.set(id, forKey: claudeKey) }
+    }
+
+    static func useClaude() { select(Store.d.string(forKey: claudeKey) ?? "claude-haiku-5-5") }
+}
+
 struct HistoryItem: Codable, Identifiable {
     var id = UUID()
     var date = Date()

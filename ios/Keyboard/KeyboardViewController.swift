@@ -51,6 +51,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     private let piiButtons = UIStackView()
     private var showingPII = false
     private var modeButtons: [Mode: UIButton] = [:]
+    private lazy var engineChip = chip("✨ Claude")
     private var deleteTimer: Timer?
 
     // MARK: colors
@@ -190,6 +191,8 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
                 stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
             ])
         }
+        engineChip.addAction(UIAction { [weak self] _ in self?.toggleEngine() }, for: .touchUpInside)
+        toolStack.addArrangedSubview(engineChip)
         let ask = chip("💬 質問")
         ask.addAction(UIAction { [weak self] _ in self?.beginVoice(kind: "2") }, for: .touchUpInside)
         let edit = chip("✏️ 声で修正")
@@ -205,6 +208,19 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
         sep.heightAnchor.constraint(equalToConstant: 20).isActive = true
         toolStack.addArrangedSubview(sep)
         rebuildModeChips()
+    }
+
+    /// Switches between the iPhone's built-in AI (free) and Claude.
+    private func toggleEngine() {
+        if Engine.isLocal {
+            guard Engine.hasKey else { flash("Claudeを使うには、KoeアプリにAPIキーを入れてください"); return }
+            Engine.useClaude()
+        } else {
+            guard Engine.onDeviceReady else { flash("このiPhoneでは内蔵AIを使えません。Koeアプリを一度開くと、もう一度確認します"); return }
+            Engine.select(Engine.onDeviceID)
+        }
+        haptic.impactOccurred()
+        renderTopBar()
     }
 
     /// Mode chips (built-in + the user's custom modes). Rebuilt when the keyboard appears.
@@ -262,6 +278,10 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             }
             candidateScroll.contentOffset = .zero
         } else {
+            UIView.performWithoutAnimation {
+                engineChip.setTitle(Engine.isLocal ? "📱 内蔵AI" : "✨ Claude", for: .normal)
+                engineChip.layoutIfNeeded()
+            }
             let current = Store.currentMode
             for (mode, b) in modeButtons {
                 let on = mode.rawValue == current.rawValue

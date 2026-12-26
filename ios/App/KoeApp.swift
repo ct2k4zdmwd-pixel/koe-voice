@@ -6,12 +6,17 @@ struct KoeApp: App {
     @StateObject private var router = AppRouter.shared
     @Environment(\.scenePhase) private var phase
 
+    init() { Engine.onDeviceReady = OnDevice.unavailableReason == nil }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(dictation)
                 .onOpenURL { dictation.open(url: $0) }
-                .onChange(of: phase) { _, p in if p == .background { Housekeeping.runIfDue() } }
+                .onChange(of: phase) { _, p in
+                    if p == .background { Housekeeping.runIfDue() }
+                    if p == .active { Engine.onDeviceReady = OnDevice.unavailableReason == nil }
+                }
                 .task { Housekeeping.runIfDue() }
                 .sheet(item: $router.route) { r in
                     RecordSheet(meeting: r == .meeting).environmentObject(dictation)
@@ -83,7 +88,7 @@ struct ContentView: View {
                     Picker("モデル", selection: $model) {
                         ForEach(models, id: \.0) { Text($0.1).tag($0.0) }
                     }
-                    .onChange(of: model) { _, v in Store.d.set(v, forKey: Store.model) }
+                    .onChange(of: model) { _, v in Engine.select(v) }
                     if model == Engine.onDeviceID {
                         Text(OnDevice.unavailableReason.map { "⚠️ " + $0 }
                              ?? "無料です。APIキーはいりません。文章はiPhoneの外に出ません。Claudeより整文の質は落ち、💬質問ではWeb検索ができません。")
@@ -197,6 +202,10 @@ struct ContentView: View {
             }
             .navigationTitle("Koe")
             .onAppear { history = History.load() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                // The keyboard may have switched the AI meanwhile.
+                model = Engine.isLocal ? Engine.onDeviceID : Store.modelID
+            }
             .onReceive(dictation.$status) { _ in history = History.load() }
         }
     }
