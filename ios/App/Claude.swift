@@ -116,7 +116,15 @@ enum Claude {
         for _ in 0..<3 {
             body["messages"] = messages
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            var (data, resp) = try await URLSession.shared.data(for: req)
+            if (resp as? HTTPURLResponse)?.statusCode == 400, body["fallbacks"] != nil,
+               String(decoding: data, as: UTF8.self).contains("fallback") {
+                // This model doesn't take the fallback option: ask again without it.
+                body["fallbacks"] = nil
+                req.setValue(nil, forHTTPHeaderField: "anthropic-beta")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                (data, resp) = try await URLSession.shared.data(for: req)
+            }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
                 let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(http.statusCode)"
